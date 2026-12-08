@@ -1,0 +1,43 @@
+BINARY  := allow-chained-allowlist
+PKG     := .
+GO      ?= go
+LINT    := golangci-lint
+
+.PHONY: all build test lint vet fmt tidy clean install
+
+all: build test
+
+## build: compile the binary into ./$(BINARY)
+build:
+	$(GO) build -o $(BINARY) $(PKG)
+
+## test: run the full test suite with the race detector
+test:
+	$(GO) test -race -count=1 -v ./...
+
+## lint: run golangci-lint
+lint:
+	$(LINT) run ./...
+
+## vet: run go vet
+vet:
+	$(GO) vet ./...
+
+## fmt: format all Go sources (gofumpt + goimports via golangci-lint)
+fmt:
+	$(LINT) fmt ./...
+
+## tidy: format, vet, then tidy go.mod / go.sum
+tidy: fmt vet
+	$(GO) mod tidy
+
+## check: lint, fmt, vet, build, then test
+check: fmt vet build test
+
+## install: install the binary via go install
+install:
+	$(GO) install .
+
+## clean: remove the built binary
+clean:
+	rm -f $(BINARY)

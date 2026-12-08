@@ -1,0 +1,40 @@
+version: "2"
+linters:
+  enable:
+    - copyloopvar
+    - cyclop
+    - errorlint
+    - gocritic
+    - godox
+    - lll
+    - misspell
+    - nolintlint
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    cyclop:
+      max-complexity: 20
+    lll:
+      line-length: 120
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - cyclop
+          - lll
+formatters:
+  enable:
+    - goimports
+    - gofumpt
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+run:
+  concurrency: 29
+  allow-parallel-runners: true
