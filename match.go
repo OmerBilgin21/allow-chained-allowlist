@@ -162,99 +162,90 @@ func hasTokenPrefix(tokens []string, prefix []string) bool {
 	return true
 }
 
-func Decide(command string, cwd string, home string, set RuleSet, mode string) Decision {
-	parsed, err := ParseCommand(command)
-	if err != nil {
-		return Decision{}
-	}
+type callScan struct {
+	forcedAsk        string
+	unmatched        string
+	forbidden        string
+	forbiddenCall    string
+	directory        string
+	changedDirectory bool
+	wrapperCalls     []string
+}
 
-	calls := parsed.Calls
-
-	forcedAsk := ""
-	unmatched := ""
-	forbidden := ""
-	forbiddenCall := ""
-
-	directory := cwd
-	changedDirectory := false
-	wrapperCalls := []string{}
+func scanCalls(calls []Call, set RuleSet, cwd string, home string) (callScan, Decision, bool) {
+	scan := callScan{directory: cwd, wrapperCalls: []string{}}
 
 	for _, call := range calls {
-		if call.Dynamic {
-			if forcedAsk == "" {
-				forcedAsk = "the command name is only known at runtime: " + call.Display
-			}
-
-			continue
-		}
-
-		tokens := NormalizeTokens(call.Tokens)
-
-		if MatchesRule(tokens, set.Deny) {
-			return Decision{Verdict: VerdictDeny, Reason: "denied by the permission config: " + call.Display}
-		}
-
-		if codeRunners[tokens[0]] && forcedAsk == "" {
-			forcedAsk = tokens[0] + " runs code that cannot be checked: " + call.Display
-		}
-
-		if target, isCd := CdTarget(tokens); isCd {
-			changedDirectory = true
-			directory = ResolveDirectory(target, directory, home)
-		} else if changedDirectory {
-			if wrapped := GitWrapperCall(tokens, directory, set.GitWrapper); wrapped != "" {
-				wrapperCalls = append(wrapperCalls, wrapped)
-			}
-		}
-
-		withAssigns := append(append([]string{}, call.Assigns...), tokens...)
-		if !IsAllowedCommand(tokens, set.Allow) && !MatchesRule(withAssigns, set.Allow) {
-			if unmatched == "" {
-				unmatched = call.Display
-			}
-
-			continue
-		}
-
-		if forbidden == "" {
-			if token := HasForbiddenToken(tokens); token != "" {
-				forbidden = token
-				forbiddenCall = call.Display
-			}
+		deny, denied := scan.classify(call, set, home)
+		if denied {
+			return callScan{}, deny, false
 		}
 	}
 
-	if len(wrapperCalls) > 0 {
-		return Decision{Verdict: VerdictDeny, Reason: GitWrapperReason(wrapperCalls)}
-	}
+	return scan, Decision{}, true
+}
 
-	if forcedAsk != "" {
-		return Decision{Verdict: VerdictAsk, Reason: forcedAsk}
-	}
-
-	if unmatched != "" {
-		if len(calls) > 1 {
-			return Decision{Verdict: VerdictAsk, Reason: "not in the allowlist: " + unmatched}
+func (scan *callScan) classify(call Call, set RuleSet, home string) (Decision, bool) {
+	if call.Dynamic {
+		if scan.forcedAsk == "" {
+			scan.forcedAsk = "the command name is only known at runtime: " + call.Display
 		}
 
-		return Decision{}
+		return Decision{}, false
 	}
 
+	tokens := NormalizeTokens(call.Tokens)
+
+	if MatchesRule(tokens, set.Deny) {
+		return Decision{Verdict: VerdictDeny, Reason: "denied by the permission config: " + call.Display}, true
+	}
+
+	if codeRunners[tokens[0]] && scan.forcedAsk == "" {
+		scan.forcedAsk = tokens[0] + " runs code that cannot be checked: " + call.Display
+	}
+
+	if target, isCd := CdTarget(tokens); isCd {
+		scan.changedDirectory = true
+		scan.directory = ResolveDirectory(target, scan.directory, home)
+	} else if scan.changedDirectory {
+		if wrapped := GitWrapperCall(tokens, scan.directory, set.GitWrapper); wrapped != "" {
+			scan.wrapperCalls = append(scan.wrapperCalls, wrapped)
+		}
+	}
+
+	withAssigns := append(append([]string{}, call.Assigns...), tokens...)
+	if !IsAllowedCommand(tokens, set.Allow) && !MatchesRule(withAssigns, set.Allow) {
+		if scan.unmatched == "" {
+			scan.unmatched = call.Display
+		}
+
+		return Decision{}, false
+	}
+
+	if scan.forbidden == "" {
+		if token := HasForbiddenToken(tokens); token != "" {
+			scan.forbidden = token
+			scan.forbiddenCall = call.Display
+		}
+	}
+
+	return Decision{}, false
+}
+
+func checkWrites(parsed Parsed, scan callScan, cwd string, home string, set RuleSet, mode string) (Decision, bool) {
 	roots := WriteRoots(cwd, home, set.Directories)
 
-	// A cd to an unresolvable target (dynamic, -, glob) leaves the directory
-	// unknown; relative static write targets then cannot be checked.
-	if directory == "" {
+	if scan.directory == "" {
 		for _, write := range parsed.Writes {
 			if write.Static && !filepath.IsAbs(write.Target) {
 				reason := "cd changed to an unknown directory, so the relative write target " +
 					"cannot be checked: " + write.Target
-				return Decision{Verdict: VerdictAsk, Reason: reason}
+				return Decision{Verdict: VerdictAsk, Reason: reason}, false
 			}
 		}
 	}
 
-	for _, redirect := range CheckWrites(parsed.Writes, directory, home, roots, mode) {
+	for _, redirect := range CheckWrites(parsed.Writes, scan.directory, home, roots, mode) {
 		if redirect.Allowed {
 			continue
 		}
@@ -265,13 +256,47 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 			reason = "plan mode does not auto-approve writes: " + redirect.Target
 		}
 
-		return Decision{Verdict: VerdictAsk, Reason: reason}
+		return Decision{Verdict: VerdictAsk, Reason: reason}, false
 	}
 
-	if forbidden != "" {
+	return Decision{}, true
+}
+
+func Decide(command string, cwd string, home string, set RuleSet, mode string) Decision {
+	parsed, err := ParseCommand(command)
+	if err != nil {
+		return Decision{}
+	}
+
+	scan, deny, ok := scanCalls(parsed.Calls, set, cwd, home)
+	if !ok {
+		return deny
+	}
+
+	if len(scan.wrapperCalls) > 0 {
+		return Decision{Verdict: VerdictDeny, Reason: GitWrapperReason(scan.wrapperCalls)}
+	}
+
+	if scan.forcedAsk != "" {
+		return Decision{Verdict: VerdictAsk, Reason: scan.forcedAsk}
+	}
+
+	if scan.unmatched != "" {
+		if len(parsed.Calls) > 1 {
+			return Decision{Verdict: VerdictAsk, Reason: "not in the allowlist: " + scan.unmatched}
+		}
+
+		return Decision{}
+	}
+
+	if write, ok := checkWrites(parsed, scan, cwd, home, set, mode); !ok {
+		return write
+	}
+
+	if scan.forbidden != "" {
 		return Decision{
 			Verdict: VerdictAsk,
-			Reason:  forbidden + " can execute or delete, so this is not auto-approved: " + forbiddenCall,
+			Reason:  scan.forbidden + " can execute or delete, so this is not auto-approved: " + scan.forbiddenCall,
 		}
 	}
 
