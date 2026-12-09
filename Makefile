@@ -8,8 +8,12 @@ FUZZ_PARALLEL     ?= 8
 MUTATION_WORKERS  ?= 4
 MUTATION_EFFICACY ?= 95
 MUTATION_COVERAGE ?= 97
+COVERAGE_MIN      ?= 90
+GUARD_BASE        ?= main
+GUARD_FLAGS       ?=
+COVER_DIR         := .cover
 
-.PHONY: all build test mutate lint vet fmt tidy check clean install coverage
+.PHONY: all build test mutate lint vet fmt tidy check clean install coverage guard precommit
 
 all: build test
 
@@ -19,7 +23,7 @@ build:
 
 ## test: run the full test suite with the race detector, then fuzz the decision invariants for $(FUZZTIME)
 test:
-	$(GO) test -race -count=1 -v $(PKG)
+	$(GO) test -race -count=1 -v ./...
 	$(GO) test -count=1 -run '^$$' -fuzz=FuzzDecideInvariants -fuzztime=$(FUZZTIME) -parallel $(FUZZ_PARALLEL) $(PKG)
 
 ## mutate: mutation testing, fails below $(MUTATION_EFFICACY)% efficacy or $(MUTATION_COVERAGE)% mutant coverage
@@ -27,7 +31,20 @@ mutate:
 	$(GO) tool gremlins unleash --timeout-coefficient 10 -S lt --workers $(MUTATION_WORKERS) --test-memory-limit 1G \
 		--threshold-efficacy $(MUTATION_EFFICACY) --threshold-mcover $(MUTATION_COVERAGE) $(PKG)
 
-## lint: run golangci-lint
+## coverage: unit plus binary statement coverage, fails below $(COVERAGE_MIN)%
+coverage:
+	rm -rf $(COVER_DIR) && mkdir -p $(COVER_DIR)/bin
+	GOCOVERDIR=$(CURDIR)/$(COVER_DIR)/bin $(GO) test -count=1 $(PKG)
+	$(GO) tool covdata textfmt -i=$(COVER_DIR)/bin -o $(COVER_DIR)/bin.txt
+	$(GO) test -count=1 -coverprofile=$(COVER_DIR)/unit.txt ./...
+	{ cat $(COVER_DIR)/bin.txt; tail -n +2 $(COVER_DIR)/unit.txt; } > $(COVER_DIR)/all.txt
+	$(GO) run ./tools/guard coverage --profile $(COVER_DIR)/all.txt --min $(COVERAGE_MIN)
+
+## guard: protected paths, tests only grow, no comments, no new t.Skip, compared against $(GUARD_BASE)
+guard:
+	$(GO) run ./tools/guard diff --base $(GUARD_BASE) $(GUARD_FLAGS)
+
+## lint: run golangci-lint (includes the ruleguard rules in lint/rules.go)
 lint:
 	$(LINT) run ./...
 
@@ -43,18 +60,17 @@ fmt:
 tidy: fmt vet
 	$(GO) mod tidy
 
-## check: fmt, vet, build, test, then mutation testing
-check: fmt vet build test mutate
+## precommit: the fast gate, run before every commit
+precommit: fmt vet lint guard
+	$(GO) test -count=1 ./...
 
-## install: install the binary via go install
+## check: the decisive gate, a change is done only when this passes
+check: fmt vet build lint guard test coverage mutate
+
+## install: install the binary via go install (owner only, from main)
 install:
 	$(GO) install .
 
-## clean: remove the built binary
+## clean: remove the built binary and coverage data
 clean:
-	rm -f $(BINARY)
-
-coverage:
-	mkdir -p /tmp/cov && rm -rf /tmp/cov/*
-	GOCOVERDIR=/tmp/cov go test -count=1 ./...
-	go tool covdata percent -i=/tmp/cov
+	rm -rf $(BINARY) $(COVER_DIR)

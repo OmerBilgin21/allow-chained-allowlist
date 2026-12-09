@@ -1,0 +1,5 @@
+{
+  "directories": ["~/projects"],
+  "allow": {"bash": ["ls *", "cat *", "git status *", "sort *", "find *", "awk *"]},
+  "deny": {"bash": ["python *", "rm *"]}
+}

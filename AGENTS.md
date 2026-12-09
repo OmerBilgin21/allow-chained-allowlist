@@ -17,7 +17,10 @@ make test         # all tests with -race, then fuzzes FuzzDecideInvariants for F
 make lint         # golangci-lint run ./...
 make fmt          # golangci-lint fmt (gofumpt + goimports)
 make mutate       # gremlins mutation testing, fails below MUTATION_EFFICACY / MUTATION_COVERAGE (Makefile)
-make check        # fmt, vet, build, test, mutate — the decisive gate
+make coverage     # unit + binary statement coverage, fails below COVERAGE_MIN
+make guard        # diff rules against GUARD_BASE (see "Factory rules")
+make precommit    # fast gate before every commit: fmt, vet, lint, guard, tests
+make check        # fmt, vet, build, lint, guard, test, coverage, mutate — the decisive gate
 go test -run TestDecideBash/chain_allowed .   # single test / subtest
 ```
 
@@ -101,12 +104,39 @@ No comments in code are allowed.
   never allow, plan mode never allows real writes, `bash -c` wrapping keeps a deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
 - `tables_test.go`: `TestInertBuiltinsCeiling`, `TestCodeRunnersFloor` and `TestShellInterpretersFloor` pin the
   security tables. They are owned by the user, same rules as `invariants_test.go`.
+- `cases_test.go`: `TestCases` runs every row of `cases/*/cases.tsv` through the CLI against that directory's
+  `config.json` (fixture `HOME` with `~/work` as cwd and `~/projects`). Owned by the user.
+- `tools/guard`: the diff/coverage gate, tested with throwaway git repos.
 - Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
 - Mutation testing: a LIVED mutant means no test notices that change. Kill it with a test that asserts the behaviour,
   never by computing the expectation with the function being mutated. The known equivalent survivors (no observable
   behaviour change) are `gitwrapper.go` slice capacity, the `> 0`/`>= 0` and `>`/`>=` boundaries in
-  `NormalizeTokens`, `hasTokenPrefix`, `IsAllowedCommand` and the `~user` slash check in
-  `ResolvePath`. Anything else surviving is a test gap.
+  `NormalizeTokens`, `hasTokenPrefix`, `IsAllowedCommand`, the `~user` slash check in
+  `ResolvePath` and the path sort comparator in `tools/guard` `changedFiles` (paths are unique). Anything else
+  surviving is a test gap.
+
+## Factory rules
+
+Work arrives as a spec, is implemented on a branch, and lands only through a PR that the owner merges. `main` is
+protected; CI runs `make check` and the guard **built from the base commit**, so changing the guard, the Makefile or
+the lint rules in a PR never changes what judges that PR.
+
+- **Specs** live in `specs/<id>-<slug>/` (`spec.md`, `config.json`, `cases.tsv`; format in
+  `specs/000-baseline/spec.md`). They are proposed and approved in spec-only PRs that touch nothing but `specs/` and
+  `research/`.
+- **Implementing a spec** means making its cases pass: copy `config.json` and `cases.tsv` unchanged to
+  `cases/<id>-<slug>/` and change the code until `TestCases` and `make check` pass. Never edit an approved case; if one
+  looks wrong, stop and say why in the PR description.
+- **Protected paths** (owner only): `invariants_test.go`, `tables_test.go`, `cases_test.go`, `cases/` (except exact
+  spec copies), `specs/`, `research/`, `tools/guard/`, `lint/`, `.golangci.yml`, `Makefile`, `.github/`,
+  `AGENTS.md`.
+- **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
+  `testdata/fuzz/` may only be added.
+- **Never commit** `.pi/` or `.claude/` directories anywhere in the tree.
+- `lint/rules.go` (ruleguard, run by `make lint`) enforces: only `main.go` exits, only `main.go`/`check.go` write
+  stdout, only `match.go` produces allow verdicts, no `panic`.
+- Commits, pushes and PRs go through the harness ship tools, never through bare `git commit`/`git push`/`gh`.
+- Owner overrides are PR labels: `owner-change` (protected paths) and `test-change` (existing test lines).
 
 ## Acceptance criteria for tasks:
 - The project must build via make build
@@ -116,5 +146,5 @@ No comments in code are allowed.
 - There should be no linting errors/warnings introduced unless user deliberately allows it, and in that case either an explicit exclusion should be written for that instance or that rule must be excluded as a whole. No lingering lint errors/warnings.
 - Tests must pass, if you've changed the existing tests, you must justify your change. New addition of tests of course do not require justification.
 - New tests must test a meaningful piece of code. Code not written in this project (e.g. library code or external packages must not be tested)
-- `make check` must pass. It runs `make test` (all tests with the race flag on, plus fuzzing) and `make mutate`.
-- When adding code to this project, you must keep the test coverage above 90% (Starting point is higher than 90%)
+- `make check` must pass. It runs lint, guard, `make test` (all tests with the race flag on, plus fuzzing),
+  `make coverage` (≥ 90%, enforced) and `make mutate`.

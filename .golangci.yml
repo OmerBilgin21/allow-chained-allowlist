@@ -13,6 +13,13 @@ linters:
     - unparam
     - usestdlibvars
   settings:
+    gocritic:
+      enabled-checks:
+        - ruleguard
+      settings:
+        ruleguard:
+          failOn: dsl,import
+          rules: "${base-path}/lint/rules.go"
     cyclop:
       max-complexity: 20
     lll:

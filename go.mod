@@ -2,7 +2,10 @@ module allow-chained-allowlist
 
 go 1.27.0
 
-require mvdan.cc/sh/v3 v3.15.0
+require (
+	github.com/quasilyte/go-ruleguard/dsl v0.3.23
+	mvdan.cc/sh/v3 v3.15.0
+)
 
 require (
 	github.com/MakeNowJust/heredoc v1.0.0 // indirect

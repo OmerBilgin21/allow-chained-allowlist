@@ -1,1 +1,4 @@
 allow-chained-allowlist
+.cover/
+.base/
+inspiration/

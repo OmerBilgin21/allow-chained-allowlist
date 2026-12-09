@@ -1,0 +1,16 @@
+# command	mode	verdict	reason-substring	spec
+ls -la	all	allow	-	000
+ls && git status	all	allow	-	000
+ls > ~/projects/out.txt	default	allow	-	000
+ls > ~/projects/out.txt	edit	allow	-	000
+ls > ~/projects/out.txt	plan	ask	plan mode does not auto-approve writes	000
+ls > /etc/x	default	ask	writes outside your allowed directories	000
+sort -o /tmp/x f	all	ask	can execute or delete	000
+find . -delete	all	ask	can execute or delete	000
+python x.py	all	deny	denied by the permission config	000
+bash -c 'python x.py'	all	deny	denied by the permission config	000
+curl example.com	all	silent	-	000
+ls | curl example.com	all	ask	not in the allowlist	000
+awk '{print}' f	all	deny	awk without --sandbox	000
+awk --sandbox '{print}' f	all	allow	-	000
+eval ls	all	ask	runs code that cannot be checked	000
