@@ -38,10 +38,12 @@ var gitStandaloneOptions = map[string]bool{
 }
 
 var forbiddenTokens = map[string][]string{
-	"find":       {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"},
-	"fd":         {"-x", "--exec", "-X", "--exec-batch"},
-	"rg":         {"--pre", "--pre-glob", "--hostname-bin"},
-	"git config": {"--global", "--system", "--replace-all", "--unset", "--unset-all", "--edit", "-e", "--add"},
+	"find": {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"},
+	"fd":   {"-x", "--exec", "-X", "--exec-batch"},
+	"rg":   {"--pre", "--pre-glob", "--hostname-bin"},
+	"git config": {
+		"--global", "--system", "--replace-all", "--unset", "--unset-all", "--edit", "-e", "--add",
+	},
 }
 
 var inertBuiltins = map[string]bool{
@@ -245,7 +247,9 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 	if directory == "" {
 		for _, write := range parsed.Writes {
 			if write.Static && !filepath.IsAbs(write.Target) {
-				return Decision{Verdict: VerdictAsk, Reason: "cd changed to an unknown directory, so the relative write target cannot be checked: " + write.Target}
+				reason := "cd changed to an unknown directory, so the relative write target " +
+					"cannot be checked: " + write.Target
+				return Decision{Verdict: VerdictAsk, Reason: reason}
 			}
 		}
 	}
@@ -255,7 +259,8 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 			continue
 		}
 
-		reason := "writes outside your allowed directories: " + redirect.Target + " resolves to " + redirect.Resolved
+		reason := "writes outside your allowed directories: " + redirect.Target +
+			" resolves to " + redirect.Resolved
 		if mode == ModePlan {
 			reason = "plan mode does not auto-approve writes: " + redirect.Target
 		}
@@ -273,7 +278,9 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 	return Decision{Verdict: VerdictAllow, Reason: "every part of this command matches the allowlist"}
 }
 
-func DecidePath(write bool, target string, cwd string, home string, set RuleSet, mode string) Decision {
+func DecidePath(
+	write bool, target string, cwd string, home string, set RuleSet, mode string,
+) Decision {
 	if target == "" {
 		target = cwd
 	}
@@ -291,7 +298,10 @@ func DecidePath(write bool, target string, cwd string, home string, set RuleSet,
 		return Decision{}
 	}
 
-	return Decision{Verdict: VerdictAllow, Reason: "edit mode, inside an allowed directory: " + resolved}
+	return Decision{
+		Verdict: VerdictAllow,
+		Reason:  "edit mode, inside an allowed directory: " + resolved,
+	}
 }
 
 func DecideTool(name string, set RuleSet) Decision {

@@ -143,7 +143,8 @@ func inlineScript(call Call, node *syntax.CallExpr) (string, bool) {
 
 	for index := 1; index < len(node.Args)-1; index++ {
 		flag := call.Tokens[index]
-		if !strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "--") || !strings.Contains(flag, "c") {
+		if !strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "--") ||
+			!strings.Contains(flag, "c") {
 			continue
 		}
 

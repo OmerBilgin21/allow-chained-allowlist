@@ -35,14 +35,22 @@ func (options Options) mustLoadRules() RuleSet {
 func main() {
 	var options Options
 
-	flag.StringVar(&options.GitWrapper, "git-wrapper", "", "read-only git wrapper suggested instead of cd+git chains (disabled if empty)")
+	flag.StringVar(
+		&options.GitWrapper, "git-wrapper", "",
+		"read-only git wrapper suggested instead of cd+git chains (disabled if empty)",
+	)
 	flag.StringVar(&options.CWD, "cwd", "", "working directory used to resolve relative paths")
 	flag.StringVar(&options.Mode, "mode", ModeDefault, "permission mode: default, plan or edit")
 	dumpRules := flag.Bool("dump-rules", false, "print the parsed config and exit")
 	splitTarget := flag.String("split", "", "parse a command and print its calls and write targets")
 	decideTarget := flag.String("decide", "", "print the decision for a bash command")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [flags] < {\"kind\":\"bash|read|write|tool\",\"command\"|\"path\"|\"name\":...}\n\nConfig: %s\n\n", os.Args[0], ConfigPath("~"))
+		fmt.Fprintf(
+			flag.CommandLine.Output(),
+			"Usage: %s [flags] < {\"kind\":\"bash|read|write|tool\",\"command\"|\"path\"|\"name\":...}\n\n"+
+				"Config: %s\n\n",
+			os.Args[0], ConfigPath("~"),
+		)
 		flag.PrintDefaults()
 	}
 	flag.Parse()

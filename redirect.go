@@ -64,7 +64,9 @@ func IsInsideRoots(resolved string, roots []string) bool {
 // CheckWrites resolves each write target against the tracked directory — the
 // current working directory, possibly moved by an earlier cd — so relative
 // targets do not get checked against a stale cwd.
-func CheckWrites(writes []WriteTarget, directory string, home string, roots []string, mode string) []Redirect {
+func CheckWrites(
+	writes []WriteTarget, directory string, home string, roots []string, mode string,
+) []Redirect {
 	redirects := []Redirect{}
 
 	for _, write := range writes {
@@ -76,7 +78,9 @@ func CheckWrites(writes []WriteTarget, directory string, home string, roots []st
 		resolved := ResolvePath(write.Target, directory, home)
 		allowed := resolved == "/dev/null" || (mode != ModePlan && IsInsideRoots(resolved, roots))
 
-		redirects = append(redirects, Redirect{Target: write.Target, Resolved: resolved, Allowed: allowed})
+		redirects = append(
+			redirects, Redirect{Target: write.Target, Resolved: resolved, Allowed: allowed},
+		)
 	}
 
 	return redirects
