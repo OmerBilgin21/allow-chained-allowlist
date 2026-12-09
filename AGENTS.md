@@ -117,26 +117,31 @@ No comments in code are allowed.
 
 ## Factory rules
 
-Work arrives as a spec, is implemented on a branch, and lands only through a PR that the owner merges. `main` is
-protected; CI runs `make check` and the guard **built from the base commit**, so changing the guard, the Makefile or
-the lint rules in a PR never changes what judges that PR.
+Everything is local. A branch `agent/<name>` is the PR; the owner lands it on `main` with `make land BRANCH=...`, which
+runs the guard and `make check` in a temporary worktree and then fast-forwards `main`. The gates always use the guard
+**built from `main`**, so changing the guard, the Makefile or the lint rules on a branch never changes what judges it.
 
+- **Git hooks** (installed by the owner with `make hooks`, from `main`): `pre-commit` rejects commits on `main` and
+  runs the guard plus `make hook-checks` (fmt-check, vet, lint, tests); `reference-transaction` rejects any update of
+  `main` unless the owner sets `FACTORY_OWNER=1`.
 - **Specs** live in `specs/<id>-<slug>/` (`spec.md`, `config.json`, `cases.tsv`; format in
-  `specs/000-baseline/spec.md`). They are proposed and approved in spec-only PRs that touch nothing but `specs/` and
-  `research/`.
+  `specs/000-baseline/spec.md`). A spec branch touches nothing but `specs/` and `research/`.
 - **Implementing a spec** means making its cases pass: copy `config.json` and `cases.tsv` unchanged to
   `cases/<id>-<slug>/` and change the code until `TestCases` and `make check` pass. Never edit an approved case; if one
-  looks wrong, stop and say why in the PR description.
+  looks wrong, stop and say why.
 - **Protected paths** (owner only): `invariants_test.go`, `tables_test.go`, `cases_test.go`, `cases/` (except exact
-  spec copies), `specs/`, `research/`, `tools/guard/`, `lint/`, `.golangci.yml`, `Makefile`, `.github/`,
-  `AGENTS.md`.
+  spec copies), `specs/`, `research/`, `tools/guard/`, `lint/`, `scripts/`, `.golangci.yml`, `Makefile`,
+  `.github/`, `AGENTS.md`, `.pi/`.
 - **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
   `testdata/fuzz/` may only be added.
-- **Never commit** `.pi/` or `.claude/` directories anywhere in the tree.
+- **Never commit** `.claude/` directories, or `.pi/` directories below the root. The root `.pi/` is the pi factory
+  harness (`.pi/extensions/factory.ts`, skill `factory-ship`), loaded automatically by pi in this repo. It blocks hook
+  bypasses (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`), `git config`, `git push` and `gh`, and sends the
+  agent back to work while uncommitted changes fail `make precommit`.
 - `lint/rules.go` (ruleguard, run by `make lint`) enforces: only `main.go` exits, only `main.go`/`check.go` write
   stdout, only `match.go` produces allow verdicts, no `panic`.
-- Commits, pushes and PRs go through the harness ship tools, never through bare `git commit`/`git push`/`gh`.
-- Owner overrides are PR labels: `owner-change` (protected paths) and `test-change` (existing test lines).
+- Owner overrides: `FACTORY_OWNER=1 git commit ...` (protected paths and test edits on a commit, commits on `main`)
+  and `make land BRANCH=... OVERRIDE=1` (landing a branch that changes protected paths or existing tests).
 
 ## Acceptance criteria for tasks:
 - The project must build via make build

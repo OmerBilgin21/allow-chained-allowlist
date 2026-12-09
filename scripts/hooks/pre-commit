@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(git rev-parse --show-toplevel)
+
+if [ "$(git branch --show-current)" = main ] && [ "${FACTORY_OWNER:-}" != 1 ]; then
+  echo "pre-commit: commits on main are not allowed. Start a branch: git switch -c agent/<name>" >&2
+  exit 1
+fi
+
+flags=()
+if [ "${FACTORY_OWNER:-}" = 1 ]; then
+  flags=(--allow-protected --allow-test-change)
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git -C "$repo" archive main go.mod tools/guard | tar -x -C "$tmp"
+go -C "$tmp" build -o "$tmp/guard" ./tools/guard
+
+echo "pre-commit: guard (built from main)" >&2
+"$tmp/guard" diff --repo "$repo" --base main "${flags[@]}" >&2
+
+echo "pre-commit: fmt, vet, lint, tests" >&2
+make -C "$repo" --no-print-directory hook-checks >&2

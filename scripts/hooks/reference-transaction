@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "${1:-}" = prepared ] || exit 0
+[ "${FACTORY_OWNER:-}" = 1 ] && exit 0
+
+while read -r _old _new ref; do
+  if [ "$ref" = refs/heads/main ]; then
+    echo "main only moves through 'make land BRANCH=<branch>', which the owner runs. Keep working on your branch." >&2
+    exit 1
+  fi
+done

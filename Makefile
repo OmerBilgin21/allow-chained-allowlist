@@ -12,8 +12,12 @@ COVERAGE_MIN      ?= 90
 GUARD_BASE        ?= main
 GUARD_FLAGS       ?=
 COVER_DIR         := .cover
+HOOKS_REF         ?= main
+BRANCH            ?=
+OVERRIDE          ?=
 
-.PHONY: all build test mutate lint vet fmt tidy check clean install coverage guard precommit
+.PHONY: all build test mutate lint vet fmt tidy check clean install coverage guard precommit fmt-check hook-checks \
+	hooks land
 
 all: build test
 
@@ -63,6 +67,25 @@ tidy: fmt vet
 ## precommit: the fast gate, run before every commit
 precommit: fmt vet lint guard
 	$(GO) test -count=1 ./...
+
+## fmt-check: fail if any file is not formatted, without rewriting it
+fmt-check:
+	@$(LINT) fmt --diff ./... || { echo "not formatted: run make fmt"; exit 1; }
+
+## hook-checks: what the pre-commit hook runs after the guard built from main
+hook-checks: fmt-check vet lint
+	$(GO) test -count=1 ./...
+
+## hooks: install the git hooks from $(HOOKS_REF) (owner only)
+hooks:
+	@for hook in pre-commit reference-transaction; do \
+		git show $(HOOKS_REF):scripts/hooks/$$hook > "$$(git rev-parse --git-path hooks)/$$hook" && \
+		chmod +x "$$(git rev-parse --git-path hooks)/$$hook" && echo "installed $$hook from $(HOOKS_REF)"; \
+	done
+
+## land: run the full gate on BRANCH in a temporary worktree, then fast-forward main (owner only, on main)
+land:
+	FACTORY_OWNER_OVERRIDE=$(OVERRIDE) scripts/land $(BRANCH)
 
 ## check: the decisive gate, a change is done only when this passes
 check: fmt vet build lint guard test coverage mutate

@@ -43,6 +43,7 @@ var protectedPaths = []string{
 	".github/",
 	"AGENTS.md",
 	".pi/",
+	"scripts/",
 }
 
 var specPaths = []string{"specs/", "research/"}
