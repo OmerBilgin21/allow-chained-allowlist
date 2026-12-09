@@ -12,7 +12,10 @@ import (
 	"testing"
 )
 
-var binPath string
+var (
+	binPath string
+	toolEnv []string
+)
 
 const runMainEnv = "ALLOW_CHAINED_ALLOWLIST_RUN_MAIN"
 
@@ -31,7 +34,7 @@ func TestMain(m *testing.M) {
 		}
 
 		binPath = executable
-		os.Setenv(runMainEnv, "1")
+		toolEnv = []string{runMainEnv + "=1", "GORACE=" + strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0")}
 		os.Exit(m.Run())
 	}
 
@@ -90,6 +93,7 @@ func runTool(t *testing.T, home, cwd, stdin string, args ...string) toolResult {
 		}
 	}
 	env = append(env, "HOME="+home)
+	env = append(env, toolEnv...)
 	cmd.Env = env
 
 	var stdout, stderr bytes.Buffer
@@ -363,6 +367,23 @@ func TestDecideCorpus(t *testing.T) {
 
 		{"cd then relative write", "cd /tmp && echo hi > x.txt", ModeDefault, VerdictAsk, "writes outside", false},
 		{"cd dynamic then relative write", `cd $d && echo hi > x.txt`, ModeDefault, VerdictAsk, "unknown directory", false},
+
+		{"find without dangerous flag", "find . -name x", ModeDefault, VerdictAllow, "", false},
+		{"fd without exec", "fd x", ModeDefault, VerdictAllow, "", false},
+		{"rg without pre", "rg foo", ModeDefault, VerdictAllow, "", false},
+		{"git config read", "git config user.name", ModeDefault, VerdictAllow, "", false},
+		{"dup redirect to path is a write", "ls >& /etc/x", ModeDefault, VerdictAsk, "writes outside", false},
+		{"plan allows fd dup", "ls 2>&1", ModePlan, VerdictAllow, "", false},
+		{"plan allows dup to stderr", "echo hi >&2", ModePlan, VerdictAllow, "", false},
+		{"plan allows dup to fd 0", "ls 2>&0", ModePlan, VerdictAllow, "", false},
+		{"plan allows dup to fd 9", "ls 2>&9", ModePlan, VerdictAllow, "", false},
+		{"plan allows closing stdout", "ls >&-", ModePlan, VerdictAllow, "", false},
+		{"git with only global options", "git --no-pager", ModeDefault, VerdictSilent, "", true},
+		{"bash -c without script", "bash -c", ModeDefault, VerdictSilent, "", true},
+		{"interpreter flags before -c", "bash -e -c 'python x'", ModeDefault, VerdictDeny, "denied by", false},
+		{"wrapper keeps arguments", "cd /tmp && git log --oneline", ModeDefault, VerdictDeny, "git-in.sh /tmp log --oneline", false},
+		{"wrapper quotes directory", `cd "/tmp/a b" && git log`, ModeDefault, VerdictDeny, "git-in.sh '/tmp/a b' log", false},
+		{"wrapper unknown directory", "cd $d && git log", ModeDefault, VerdictDeny, "git-in.sh <dir> log", false},
 	}
 
 	for _, tc := range cases {
@@ -815,4 +836,38 @@ func TestFlags(t *testing.T) {
 			t.Errorf("stdout = %q, want allow with relative --cwd", result.stdout)
 		}
 	})
+}
+
+func TestCwdFlagOverridesProcessDirectory(t *testing.T) {
+	home, cwd := fixtureHome(t)
+
+	result := runTool(t, home, home, "", "--dump-rules", "--cwd", cwd)
+	if result.code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", result.code, result.stderr)
+	}
+	if !strings.Contains(result.stdout, "  "+cwd+"\n") {
+		t.Errorf("dump-rules does not list --cwd %s as a root:\n%s", cwd, result.stdout)
+	}
+}
+
+func TestMissingConfigKeepsGitWrapper(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	result := runTool(t, home, cwd, "",
+		"--decide", "cd /tmp && git log", "--cwd", cwd, "--mode", ModeDefault, "--git-wrapper", "git-in.sh")
+	if result.code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", result.code, result.stderr)
+	}
+	if !strings.Contains(result.stdout, "verdict: deny") || !strings.Contains(result.stdout, "git-in.sh /tmp log") {
+		t.Errorf("stdout = %q, want the wrapper suggestion with a freshly created config", result.stdout)
+	}
+
+	data, err := os.ReadFile(ConfigPath(home))
+	if err != nil || strings.TrimSpace(string(data)) != "{}" {
+		t.Errorf("created config = %q (%v), want {}", data, err)
+	}
 }

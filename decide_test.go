@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -169,5 +170,19 @@ func TestParseConfigSkipsMissingDirectories(t *testing.T) {
 
 	if len(set.Directories) != 1 || set.Directories[0] != filepath.Join(home, "projects") {
 		t.Errorf("directories = %v", set.Directories)
+	}
+}
+
+func TestResolvePathKnownUser(t *testing.T) {
+	root, err := user.Lookup("root")
+	if err != nil {
+		t.Skipf("no root user: %v", err)
+	}
+
+	if got, want := ResolvePath("~root/.profile", "/cwd", "/home/me"), filepath.Join(root.HomeDir, ".profile"); got != want {
+		t.Errorf("ResolvePath(~root/.profile) = %q, want %q", got, want)
+	}
+	if got, want := ResolvePath("~root", "/cwd", "/home/me"), root.HomeDir; got != want {
+		t.Errorf("ResolvePath(~root) = %q, want %q", got, want)
 	}
 }
