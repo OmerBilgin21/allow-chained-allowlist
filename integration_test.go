@@ -14,7 +14,39 @@ import (
 
 var binPath string
 
+const runMainEnv = "ALLOW_CHAINED_ALLOWLIST_RUN_MAIN"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
+
+	covDir := os.Getenv("GOCOVERDIR")
+	if covDir == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			echo("cannot resolve test executable: " + err.Error())
+			os.Exit(1)
+		}
+
+		binPath = executable
+		os.Setenv(runMainEnv, "1")
+		os.Exit(m.Run())
+	}
+
+	if err := os.MkdirAll(covDir, 0o755); err != nil {
+		echo("cannot create GOCOVERDIR: " + err.Error())
+		os.Exit(1)
+	}
+
+	abs, err := filepath.Abs(covDir)
+	if err != nil {
+		echo("cannot resolve GOCOVERDIR: " + err.Error())
+		os.Exit(1)
+	}
+	os.Setenv("GOCOVERDIR", abs)
+
 	dir, err := os.MkdirTemp("", "acl-integration")
 	if err != nil {
 		echo("cannot create temp dir: " + err.Error())
@@ -22,24 +54,7 @@ func TestMain(m *testing.M) {
 	}
 
 	binPath = filepath.Join(dir, "allow-chained-allowlist")
-	buildArgs := []string{"build", "-o", binPath, "."}
-	if covDir := os.Getenv("GOCOVERDIR"); covDir != "" {
-		buildArgs = append(buildArgs[:1], append([]string{"-cover"}, buildArgs[1:]...)...)
-		if err := os.MkdirAll(covDir, 0o755); err != nil {
-			echo("cannot create GOCOVERDIR: " + err.Error())
-			os.RemoveAll(dir)
-			os.Exit(1)
-		}
-
-		abs, err := filepath.Abs(covDir)
-		if err != nil {
-			echo("cannot resolve GOCOVERDIR: " + err.Error())
-			os.RemoveAll(dir)
-			os.Exit(1)
-		}
-		os.Setenv("GOCOVERDIR", abs)
-	}
-	build := exec.Command("go", buildArgs...)
+	build := exec.Command("go", "build", "-cover", "-o", binPath, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		echo("cannot build binary: " + err.Error() + "\n" + string(out))
 		os.RemoveAll(dir)
