@@ -93,6 +93,8 @@ No comments in code are allowed.
   skip or edit them. If a task seems to require it, stop and ask the user. `FuzzDecideInvariants` checks properties
   that hold for any input: appending a denied command → deny, appending an unknown command or an outside write →
   never allow, plan mode never allows real writes, `bash -c` wrapping keeps a deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
+- `tables_test.go`: `TestInertBuiltinsCeiling`, `TestCodeRunnersFloor` and `TestShellInterpretersFloor` pin the
+  security tables. They are owned by the user, same rules as `invariants_test.go`.
 - Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
 - Mutation testing: a LIVED mutant means no test notices that change. Kill it with a test that asserts the behaviour,
   never by computing the expectation with the function being mutated. The known equivalent survivors (no observable
