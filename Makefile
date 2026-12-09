@@ -3,9 +3,11 @@ PKG     := .
 GO      ?= go
 LINT    := golangci-lint
 
-FUZZTIME ?= 30s
+FUZZTIME          ?= 30s
+MUTATION_EFFICACY ?= 93
+MUTATION_COVERAGE ?= 97
 
-.PHONY: all build test lint vet fmt tidy clean install
+.PHONY: all build test mutate lint vet fmt tidy check clean install coverage
 
 all: build test
 
@@ -16,6 +18,11 @@ build:
 ## test: run the full test suite with the race detector, then fuzz the decision invariants for $(FUZZTIME)
 test:
 	$(GO) test -race -count=1 -v -fuzz=FuzzDecideInvariants -fuzztime=$(FUZZTIME) $(PKG)
+
+## mutate: mutation testing, fails below $(MUTATION_EFFICACY)% efficacy or $(MUTATION_COVERAGE)% mutant coverage
+mutate:
+	$(GO) tool gremlins unleash --timeout-coefficient 10 -S lt \
+		--threshold-efficacy $(MUTATION_EFFICACY) --threshold-mcover $(MUTATION_COVERAGE) $(PKG)
 
 ## lint: run golangci-lint
 lint:
@@ -33,8 +40,8 @@ fmt:
 tidy: fmt vet
 	$(GO) mod tidy
 
-## check: lint, fmt, vet, build, then test
-check: fmt vet build test
+## check: fmt, vet, build, test, then mutation testing
+check: fmt vet build test mutate
 
 ## install: install the binary via go install
 install:
