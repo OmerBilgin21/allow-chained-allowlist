@@ -749,10 +749,10 @@ func TestDumpRules(t *testing.T) {
 func TestFlags(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
-	t.Run("unknown mode fails", func(t *testing.T) {
-		result := runTool(t, home, cwd, "", "--mode", "bogus")
-		if result.code == 0 {
-			t.Errorf("exit = 0, want non-zero")
+	t.Run("unknown mode is silent", func(t *testing.T) {
+		result := runTool(t, home, cwd, `{"kind":"bash","command":"ls"}`, "--mode", "bogus")
+		if result.code != 0 || result.stdout != "" {
+			t.Errorf("exit = %d, stdout = %q, want 0 and empty", result.code, result.stdout)
 		}
 		if !strings.Contains(result.stderr, "unknown --mode") {
 			t.Errorf("stderr = %q, want unknown --mode message", result.stderr)

@@ -58,7 +58,8 @@ func main() {
 	switch options.Mode {
 	case ModeDefault, ModePlan, ModeEdit:
 	default:
-		log.Fatal("unknown --mode: ", options.Mode)
+		fmt.Fprintln(os.Stderr, "unknown --mode:", options.Mode)
+		return
 	}
 
 	if *splitTarget != "" {
