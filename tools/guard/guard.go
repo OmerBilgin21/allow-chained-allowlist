@@ -42,11 +42,14 @@ var protectedPaths = []string{
 	"Makefile",
 	".github/",
 	"AGENTS.md",
+	".pi/",
 }
 
 var specPaths = []string{"specs/", "research/"}
 
 var bannedSegments = []string{".pi", ".claude"}
+
+var ownedRootSegments = map[string]bool{".pi": true}
 
 var (
 	protectedMessage = sentences(
@@ -232,9 +235,9 @@ func hasAnyPrefix(path string, prefixes []string) bool {
 }
 
 func hasBannedSegment(path string) bool {
-	for _, segment := range strings.Split(path, "/") {
+	for index, segment := range strings.Split(path, "/") {
 		for _, banned := range bannedSegments {
-			if segment == banned {
+			if segment == banned && (index > 0 || !ownedRootSegments[segment]) {
 				return true
 			}
 		}
