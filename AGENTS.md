@@ -1,0 +1,99 @@
+# AGENTS.md
+
+This file provides guidance to AI agents when working in this repository.
+
+## What this is
+
+`allow-chained-allowlist` is a single-package Go CLI (`package main`) that decides whether an AI agent's tool call
+should be allowed, asked about, or denied. Its main job is handling **chained / compound shell commands**
+(`&&`, pipes, loops, `$(...)`, `bash -c`, redirects) by parsing them with `mvdan.cc/sh/v3/syntax` and checking every
+individual call against a user allowlist, instead of matching the raw command string.
+
+## Commands
+
+```sh
+make build        # go build -o allow-chained-allowlist .
+make test         # go test -race -count=1 -v ./...
+make lint         # golangci-lint run ./...
+make fmt          # golangci-lint fmt (gofumpt + goimports)
+make check        # fmt, vet, build, test
+go test -run TestDecideBash/chain_allowed .   # single test / subtest
+```
+
+Lint config (`.golangci.yml`): 120-char line limit (`lll`), cyclop max complexity 20 (both relaxed in `_test.go`),
+`nolintlint` requires a specific linter and an explanation.
+
+Debugging the binary directly:
+
+```sh
+./allow-chained-allowlist --decide 'ls && make build' --cwd "$PWD"   # print verdict + reason
+./allow-chained-allowlist --split  'cd x && echo hi > f'              # show parsed calls and write targets
+./allow-chained-allowlist --dump-rules                                # show the parsed config
+echo '{"kind":"bash","command":"ls"}' | ./allow-chained-allowlist --cwd "$PWD" --mode default
+```
+
+## Protocol
+
+- Input on stdin: `{"kind":"bash|read|write|tool", "command"|"path"|"name": ...}`. Flags: `--cwd`, `--mode`
+  (`default|plan|edit`), `--git-wrapper`.
+- Output: exactly `{"verdict":"allow|ask|deny","reason":"..."}`, or **no bytes at all** when silent ("no opinion,
+  the caller decides"). Any error (bad JSON, unknown kind, config failure) must also produce empty stdout and exit 0.
+  Tests (`TestSilentProtocolEmitsNoBytes`, `TestProtocolOutputKeys`) enforce this.
+- Config: `~/.config/agent-permissions/config.json` (created as `{}` if missing) with `directories`,
+  `allow.{bash,tools}`, `deny.{bash,tools}`. Bash rules ending in ` *` or `:*` are prefix rules, otherwise exact.
+  Tool patterns use `path.Match` globs. Non-existent `directories` are dropped.
+
+## Architecture
+
+Flow: `main.go` (flags) → `check.go` `RunCheck`/`DecideInput` (dispatch by kind) → `match.go` `Decide` /
+`DecidePath` / `DecideTool`.
+
+- `parse.go`: `ParseCommand` walks the shell AST into `Calls` (tokens, leading assignments, display text, `Dynamic`
+  if the command name is not static) and `Writes` (output redirect targets, `Static` or computed). `sh|bash|zsh|dash -c
+  '<script>'` is recursively parsed inline (max depth 4). `export/declare/local/readonly` become ordinary calls.
+- `match.go`: `Decide` is the core policy. Precedence for bash:
+  1. any call matching a deny rule → **deny** immediately
+  2. `cd` followed by a read-only `git` subcommand (when `--git-wrapper` is set) → **deny** with suggested wrapper calls
+     (`gitwrapper.go`)
+  3. dynamic command name or `eval`/`source`/`.` → **ask**
+  4. a call not in the allowlist → **ask** if the command has multiple calls, **silent** if it is a single call
+  5. write redirect outside allowed roots (cwd + config `directories`; `/dev/null` always ok; plan mode never
+     auto-approves writes) → **ask**
+  6. allowed command using a dangerous flag (`forbiddenTokens`: `find -exec`, `fd -x`, `rg --pre`, `git config
+     --global`, …) → **ask**
+  7. otherwise **allow**
+
+  `NormalizeTokens` strips git global options (`-C`, `-c`, `--no-pager`, …) before matching. Inert builtins
+  (`test`, `read`, `true`, …) are implicitly allowed.
+- `gitwrapper.go`: `TrackDirectory`/`ResolveDirectory` follow `cd` through the chain. An unresolvable cd (`-`, globs,
+  `$`) yields `""`, which forces relative writes to ask.
+- `redirect.go`: path resolution (`~`, `~user`, relative), allowed-root checks, `CheckWrites`. Unknown `~user` paths
+  are kept literal so they can never land inside an allowed root.
+- `DecidePath`: reads inside roots → allow; writes inside roots → allow only in `edit` mode; everything else silent.
+
+Reason strings are user/agent-facing and asserted verbatim in tests. Keep them stable or update the tests.
+No comments in code are allowed.
+
+## Tests
+
+- `decide_test.go`: unit tests calling `Decide*` against an in-memory `ParseConfig` fixture.
+- `integration_test.go`: `TestMain` builds the real binary into a temp dir and runs it as a subprocess with a fixture
+  `HOME`, so the user's real config is never read. Set `GOCOVERDIR` to collect binary coverage
+  (`go tool covdata percent -i="$GOCOVERDIR"`).
+- `userconfig_test.go`: `TestUserConfig*` deliberately reads the **real** `~/.config/agent-permissions/config.json`
+  (read-only, `--decide` and stdin kinds only) and checks every rule, deterministic fuzzed chains/wrappers built from
+  the allowlist (seed `fuzzSeed`), redirects into/outside the configured directories, and tool patterns, in all modes.
+  It skips when the config is missing or a section is empty. `TestEmptyConfigIsGraceful` covers missing/empty configs
+  with a fixture `HOME`.
+- Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
+
+## Acceptance criteria for tasks:
+- The project must build via make build
+- Project must be formatted via make fmt.
+- Project must be linted via make lint.
+- Project must be tidied via make tidy.
+- There should be no linting errors/warnings introduced unless user deliberately allows it, and in that case either an explicit exclusion should be written for that instance or that rule must be excluded as a whole. No lingering lint errors/warnings.
+- Tests must pass, if you've changed the existing tests, you must justify your change. New addition of tests of course do not require justification.
+- New tests must test a meaningful piece of code. Code not written in this project (e.g. library code or external packages must not be tested)
+- `make test` runs all tests with the race flag on, so use that when checking if tests pass or not.
+- When adding code to this project, you must keep the test coverage above 90% (Starting point is higher than 90%)
