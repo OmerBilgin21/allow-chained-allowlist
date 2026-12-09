@@ -4,6 +4,8 @@ GO      ?= go
 LINT    := golangci-lint
 
 FUZZTIME          ?= 30s
+FUZZ_PARALLEL     ?= 8
+MUTATION_WORKERS  ?= 4
 MUTATION_EFFICACY ?= 93
 MUTATION_COVERAGE ?= 97
 
@@ -17,11 +19,12 @@ build:
 
 ## test: run the full test suite with the race detector, then fuzz the decision invariants for $(FUZZTIME)
 test:
-	$(GO) test -race -count=1 -v -fuzz=FuzzDecideInvariants -fuzztime=$(FUZZTIME) $(PKG)
+	$(GO) test -race -count=1 -v $(PKG)
+	$(GO) test -count=1 -run '^$$' -fuzz=FuzzDecideInvariants -fuzztime=$(FUZZTIME) -parallel $(FUZZ_PARALLEL) $(PKG)
 
 ## mutate: mutation testing, fails below $(MUTATION_EFFICACY)% efficacy or $(MUTATION_COVERAGE)% mutant coverage
 mutate:
-	$(GO) tool gremlins unleash --timeout-coefficient 10 -S lt \
+	$(GO) tool gremlins unleash --timeout-coefficient 10 -S lt --workers $(MUTATION_WORKERS) --test-memory-limit 1G \
 		--threshold-efficacy $(MUTATION_EFFICACY) --threshold-mcover $(MUTATION_COVERAGE) $(PKG)
 
 ## lint: run golangci-lint
