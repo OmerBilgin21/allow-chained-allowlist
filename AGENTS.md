@@ -16,7 +16,8 @@ make build        # go build -o allow-chained-allowlist .
 make test         # all tests with -race, then fuzzes FuzzDecideInvariants for FUZZTIME (default 30s)
 make lint         # golangci-lint run ./...
 make fmt          # golangci-lint fmt (gofumpt + goimports)
-make check        # fmt, vet, build, test
+make mutate       # gremlins mutation testing, fails below MUTATION_EFFICACY / MUTATION_COVERAGE (Makefile)
+make check        # fmt, vet, build, test, mutate — the decisive gate
 go test -run TestDecideBash/chain_allowed .   # single test / subtest
 ```
 
@@ -77,8 +78,11 @@ No comments in code are allowed.
 ## Tests
 
 - `decide_test.go`: unit tests calling `Decide*` against an in-memory `ParseConfig` fixture.
-- `integration_test.go`: `TestMain` builds the real binary into a temp dir and runs it as a subprocess with a fixture
-  `HOME`, so the user's real config is never read. Set `GOCOVERDIR` to collect binary coverage
+- `integration_test.go`: runs the CLI as a subprocess with a fixture `HOME`, so the user's real config is never read.
+  `TestMain` re-executes the test binary itself as the CLI (env `ALLOW_CHAINED_ALLOWLIST_RUN_MAIN`, passed only to
+  `runTool` children), so the subprocess runs exactly the code under test, including gremlins' `-overlay` mutants.
+  Do not go back to a separate `go build` there, or mutation testing silently stops seeing the integration tests.
+  With `GOCOVERDIR` set it builds a separate `-cover` binary instead to collect binary coverage
   (`go tool covdata percent -i="$GOCOVERDIR"`).
 - `userconfig_test.go`: `TestUserConfig*` deliberately reads the **real** `~/.config/agent-permissions/config.json`
   (read-only, `--decide` and stdin kinds only) and checks every rule, deterministic fuzzed chains/wrappers built from
@@ -86,10 +90,15 @@ No comments in code are allowed.
   It skips when the config is missing or a section is empty. `TestEmptyConfigIsGraceful` covers missing/empty configs
   with a fixture `HOME`.
 - `invariants_test.go`: `TestForbiddenTokensFloor` and `FuzzDecideInvariants` are owned by the user. Never weaken,
-  skip or edit them. If a task seems to require it, stop and ask the user. `FuzzDecideInvariants` checks properties that hold for any input: appending a denied command → deny, appending an
-  unknown command or an outside write → never allow, plan mode never allows real writes, `bash -c` wrapping keeps a
-  deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
+  skip or edit them. If a task seems to require it, stop and ask the user. `FuzzDecideInvariants` checks properties
+  that hold for any input: appending a denied command → deny, appending an unknown command or an outside write →
+  never allow, plan mode never allows real writes, `bash -c` wrapping keeps a deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
 - Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
+- Mutation testing: a LIVED mutant means no test notices that change. Kill it with a test that asserts the behaviour,
+  never by computing the expectation with the function being mutated. The known equivalent survivors (no observable
+  behaviour change) are `gitwrapper.go` slice capacity, the `> 0`/`>= 0` and `>`/`>=` boundaries in
+  `NormalizeTokens`, `HasForbiddenToken`, `hasTokenPrefix`, `IsAllowedCommand` and the `~user` slash check in
+  `ResolvePath`. Anything else surviving is a test gap.
 
 ## Acceptance criteria for tasks:
 - The project must build via make build
@@ -99,5 +108,5 @@ No comments in code are allowed.
 - There should be no linting errors/warnings introduced unless user deliberately allows it, and in that case either an explicit exclusion should be written for that instance or that rule must be excluded as a whole. No lingering lint errors/warnings.
 - Tests must pass, if you've changed the existing tests, you must justify your change. New addition of tests of course do not require justification.
 - New tests must test a meaningful piece of code. Code not written in this project (e.g. library code or external packages must not be tested)
-- `make test` runs all tests with the race flag on, so use that when checking if tests pass or not.
+- `make check` must pass. It runs `make test` (all tests with the race flag on, plus fuzzing) and `make mutate`.
 - When adding code to this project, you must keep the test coverage above 90% (Starting point is higher than 90%)
