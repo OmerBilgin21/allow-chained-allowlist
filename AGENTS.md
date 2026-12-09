@@ -13,7 +13,7 @@ individual call against a user allowlist, instead of matching the raw command st
 
 ```sh
 make build        # go build -o allow-chained-allowlist .
-make test         # go test -race -count=1 -v ./...
+make test         # all tests with -race, then fuzzes FuzzDecideInvariants for FUZZTIME (default 30s)
 make lint         # golangci-lint run ./...
 make fmt          # golangci-lint fmt (gofumpt + goimports)
 make check        # fmt, vet, build, test
@@ -85,6 +85,10 @@ No comments in code are allowed.
   the allowlist (seed `fuzzSeed`), redirects into/outside the configured directories, and tool patterns, in all modes.
   It skips when the config is missing or a section is empty. `TestEmptyConfigIsGraceful` covers missing/empty configs
   with a fixture `HOME`.
+- `invariants_test.go`: `TestForbiddenTokensFloor` and `FuzzDecideInvariants` are owned by the user. Never weaken,
+  skip or edit them. If a task seems to require it, stop and ask the user. `FuzzDecideInvariants` checks properties that hold for any input: appending a denied command → deny, appending an
+  unknown command or an outside write → never allow, plan mode never allows real writes, `bash -c` wrapping keeps a
+  deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
 - Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
 
 ## Acceptance criteria for tasks:
