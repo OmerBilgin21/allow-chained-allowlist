@@ -71,7 +71,7 @@ func CheckWrites(
 		}
 
 		resolved := ResolvePath(write.Target, directory, home)
-		allowed := resolved == "/dev/null" || (mode != ModePlan && IsInsideRoots(resolved, roots))
+		allowed := write.Target == "/dev/null" || (mode != ModePlan && IsInsideRoots(resolved, roots))
 
 		redirects = append(
 			redirects, Redirect{Target: write.Target, Resolved: resolved, Allowed: allowed},

@@ -345,3 +345,29 @@ func TestBypassAwkSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestBypassDevNullSpelling(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+
+	set, err := ParseConfig([]byte(testConfig), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"ls >/dev/null", "ls 2>/dev/null"} {
+		for _, mode := range allModes {
+			if decision := Decide(command, cwd, home, set, mode); decision.Verdict != VerdictAllow {
+				t.Errorf("%s %q: got %q (%s), want allow", mode, command, decision.Verdict, decision.Reason)
+			}
+		}
+	}
+
+	for _, command := range []string{"ls >/dev//null", "ls >/dev/./null", "ls >/dev/../dev/null"} {
+		decision := Decide(command, cwd, home, set, ModePlan)
+		if decision.Verdict != VerdictAsk || decision.Reason != "plan mode does not auto-approve writes: "+
+			strings.TrimPrefix(command, "ls >") {
+			t.Errorf("plan %q: got %q (%s), want ask", command, decision.Verdict, decision.Reason)
+		}
+	}
+}
