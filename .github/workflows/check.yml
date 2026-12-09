@@ -22,13 +22,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check out the gate from the base commit
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: .base
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -46,10 +39,6 @@ jobs:
           case ",$LABELS," in *,test-change,*) flags="$flags --allow-test-change" ;; esac
           echo "GUARD_FLAGS=$flags" >> "$GITHUB_ENV"
           echo "GUARD_BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
-
-      - name: Guard, built from the base commit
-        if: github.event_name == 'pull_request'
-        run: go -C .base run ./tools/guard diff --repo "$GITHUB_WORKSPACE" --base "$GUARD_BASE" $GUARD_FLAGS
 
       - name: Gate
         run: make check GUARD_BASE="${GUARD_BASE:-HEAD}" GUARD_FLAGS="$GUARD_FLAGS"

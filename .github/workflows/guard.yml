@@ -1,0 +1,47 @@
+name: guard
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the guard from the base commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Check out the PR as data, never executed
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: base/go.mod
+          cache: false
+
+      - name: Guard
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          flags=""
+          case ",$LABELS," in *,owner-change,*) flags="$flags --allow-protected" ;; esac
+          case ",$LABELS," in *,test-change,*) flags="$flags --allow-test-change" ;; esac
+          go -C base run ./tools/guard diff --repo "$GITHUB_WORKSPACE/pr" --base "$BASE_SHA" $flags
