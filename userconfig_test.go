@@ -129,6 +129,13 @@ func insideRoots(target string, roots []string) bool {
 	return false
 }
 
+func unsandboxedAwk(command string) bool {
+	fields := strings.Fields(command)
+	name := filepath.Base(fields[0])
+
+	return (name == "awk" || name == "gawk") && (len(fields) < 2 || fields[1] != "--sandbox")
+}
+
 func ruleSamples(rule Rule) []string {
 	if rule.IsPrefix {
 		return []string{rule.Pattern, rule.Pattern + " " + probeArg}
@@ -143,7 +150,7 @@ func allowSamples(set RuleSet) []sample {
 	for _, rule := range set.Allow {
 		for _, command := range ruleSamples(rule) {
 			want := VerdictAllow
-			if matchesPattern(command, set.Deny) {
+			if matchesPattern(command, set.Deny) || unsandboxedAwk(command) {
 				want = VerdictDeny
 			} else if HasForbiddenToken(strings.Fields(command)) != "" {
 				want = VerdictAsk

@@ -44,6 +44,13 @@ var forbiddenTokens = map[string][]string{
 	"git config": {
 		"--global", "--system", "--replace-all", "--unset", "--unset-all", "--edit", "-e", "--add",
 	},
+	"git diff": {"--output"},
+	"git log":  {"--output"},
+	"git show": {"--output"},
+	"sort":     {"-o", "--output"},
+	"tree":     {"-o"},
+	"awk":      awkUnsafeOptions,
+	"gawk":     awkUnsafeOptions,
 }
 
 var inertBuiltins = map[string]bool{
@@ -132,20 +139,31 @@ func HasForbiddenToken(tokens []string) string {
 		}
 
 		for _, token := range tokens[len(commandTokens):] {
-			name := token
-			if equals := strings.Index(name, "="); equals > 0 {
-				name = name[:equals]
-			}
-
-			for _, candidate := range forbidden {
-				if name == candidate {
-					return token
-				}
+			if matchesForbiddenFlag(token, forbidden) {
+				return token
 			}
 		}
 	}
 
 	return ""
+}
+
+func matchesForbiddenFlag(token string, forbidden []string) bool {
+	name, _, _ := strings.Cut(token, "=")
+	shortGroup := len(token) > 1 && token[0] == '-' && token[1] != '-'
+
+	for _, flag := range forbidden {
+		switch {
+		case name == flag:
+			return true
+		case strings.HasPrefix(flag, "--") && len(name) > 2 && strings.HasPrefix(flag, name):
+			return true
+		case len(flag) == 2 && shortGroup && strings.ContainsRune(token[1:], rune(flag[1])):
+			return true
+		}
+	}
+
+	return false
 }
 
 func hasTokenPrefix(tokens []string, prefix []string) bool {
@@ -170,6 +188,7 @@ type callScan struct {
 	directory        string
 	changedDirectory bool
 	wrapperCalls     []string
+	awkCalls         []string
 }
 
 func scanCalls(calls []Call, set RuleSet, cwd string, home string) (callScan, Decision, bool) {
@@ -198,6 +217,10 @@ func (scan *callScan) classify(call Call, set RuleSet, home string) (Decision, b
 
 	if MatchesRule(tokens, set.Deny) {
 		return Decision{Verdict: VerdictDeny, Reason: "denied by the permission config: " + call.Display}, true
+	}
+
+	if sandboxed := SandboxedAwkCall(tokens); sandboxed != "" {
+		scan.awkCalls = append(scan.awkCalls, sandboxed)
 	}
 
 	if codeRunners[tokens[0]] && scan.forcedAsk == "" {
@@ -275,6 +298,10 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 
 	if len(scan.wrapperCalls) > 0 {
 		return Decision{Verdict: VerdictDeny, Reason: GitWrapperReason(scan.wrapperCalls)}
+	}
+
+	if len(scan.awkCalls) > 0 {
+		return Decision{Verdict: VerdictDeny, Reason: AwkSandboxReason(scan.awkCalls)}
 	}
 
 	if scan.forcedAsk != "" {

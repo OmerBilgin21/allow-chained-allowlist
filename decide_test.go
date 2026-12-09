@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -184,5 +185,163 @@ func TestResolvePathKnownUser(t *testing.T) {
 	}
 	if got, want := ResolvePath("~root", "/cwd", "/home/me"), root.HomeDir; got != want {
 		t.Errorf("ResolvePath(~root) = %q, want %q", got, want)
+	}
+}
+
+const writeFlagConfig = `{
+  "allow": {
+    "bash": ["ls *", "sort *", "tree *", "git diff *", "git log *", "git show *", "fd *", "rg *"]
+  }
+}`
+
+func TestBypassWriteFlags(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+
+	set, err := ParseConfig([]byte(writeFlagConfig), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	asks := []string{
+		"sort -o /etc/x in.txt",
+		"sort -o/etc/x in.txt",
+		"sort -uo /etc/x in.txt",
+		"sort --output=/etc/x in.txt",
+		"sort --output /etc/x in.txt",
+		"sort --out=/etc/x in.txt",
+		"tree -o /etc/x",
+		"tree -ao /etc/x",
+		"git diff --output=/etc/x",
+		"git diff --outp=/etc/x",
+		"git log --output=/etc/x",
+		"git show --output=/etc/x HEAD",
+		"git -C . --no-pager diff --output=/etc/x",
+		"ls; git log --oneline --output=/etc/x",
+		"fd -Hx rm",
+		"fd -xrm",
+		"fd --exec-b ls",
+		"rg --pr=x foo",
+	}
+	for _, command := range asks {
+		for _, mode := range allModes {
+			decision := Decide(command, cwd, home, set, mode)
+			if decision.Verdict != VerdictAsk || !strings.Contains(decision.Reason, "can execute or delete") {
+				t.Errorf("%s %q: got %q (%s), want ask for a write or exec flag",
+					mode, command, decision.Verdict, decision.Reason)
+			}
+		}
+	}
+
+	allows := []string{
+		"sort -u -k2 in.txt",
+		"sort -rn in.txt",
+		"sort - in.txt",
+		"sort -- in.txt",
+		"git diff -- main.go",
+		"tree -a -L 2",
+		"git diff --stat",
+		"git diff --output-indicator-new=+",
+		"git log --oneline",
+		"git show HEAD",
+		"fd -H x",
+		"fd --exclude x",
+		"rg --hidden foo",
+	}
+	for _, command := range allows {
+		for _, mode := range allModes {
+			if decision := Decide(command, cwd, home, set, mode); decision.Verdict != VerdictAllow {
+				t.Errorf("%s %q: got %q (%s), want allow", mode, command, decision.Verdict, decision.Reason)
+			}
+		}
+	}
+}
+
+const awkConfig = `{
+  "allow": {
+    "bash": ["ls *", "awk *", "gawk *", "/usr/bin/awk *"]
+  }
+}`
+
+func TestBypassAwkSandbox(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+
+	set, err := ParseConfig([]byte(awkConfig), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	denies := map[string]string{
+		`awk '{ print $1 }' f`:                     `awk --sandbox '{ print $1 }' f`,
+		`gawk 'BEGIN { system("id") }'`:            `gawk --sandbox 'BEGIN { system("id") }'`,
+		`/usr/bin/awk '{ print }' f`:               `/usr/bin/awk --sandbox '{ print }' f`,
+		`awk '{ print }' f --sandbox`:              `awk --sandbox '{ print }' f --sandbox`,
+		`awk -S '{ print }' f`:                     `awk --sandbox -S '{ print }' f`,
+		`ls | awk '{ print > "/etc/x" }'`:          `awk --sandbox '{ print > "/etc/x" }'`,
+		`bash -c "awk '{ print }' f"`:              `awk --sandbox '{ print }' f`,
+		`awk`:                                      `awk --sandbox`,
+		`awk -F, -v col=3 '{ print $col }' in.csv`: `awk --sandbox -F, -v col=3 '{ print $col }' in.csv`,
+	}
+	for command, suggestion := range denies {
+		for _, mode := range allModes {
+			decision := Decide(command, cwd, home, set, mode)
+			if decision.Verdict != VerdictDeny || !strings.HasSuffix(decision.Reason, "\n"+suggestion) {
+				t.Errorf("%s %q: got %q (%s), want deny suggesting %q",
+					mode, command, decision.Verdict, decision.Reason, suggestion)
+			}
+		}
+	}
+
+	want := "awk without --sandbox can run commands and write files, so it is blocked. " +
+		"Run it with --sandbox as the first option instead, nothing else changes:\n" +
+		"awk --sandbox 1 f\ngawk --sandbox 2 g"
+	if decision := Decide("awk 1 f && gawk 2 g", cwd, home, set, ModeDefault); decision.Reason != want {
+		t.Errorf("reason = %q, want %q", decision.Reason, want)
+	}
+
+	empty, err := ParseConfig([]byte(`{}`), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision := Decide("awk 1 f", cwd, home, empty, ModeDefault); decision.Verdict != VerdictDeny {
+		t.Errorf("not allowlisted: got %q (%s), want deny with the sandbox hint", decision.Verdict, decision.Reason)
+	}
+
+	asks := []string{
+		"awk --sandbox --dump-variables=/etc/x 'BEGIN { x = 1 }'",
+		"awk --sandbox -d/etc/x 'BEGIN { x = 1 }'",
+		"awk --sandbox --profile=/etc/x 1 f",
+		"awk --sandbox -p /etc/x 1 f",
+		"awk --sandbox --pretty-print /etc/x 1",
+		"awk --sandbox -o/etc/x 1",
+		"awk --sandbox -D 1 f",
+		"awk --sandbox -l ext 1 f",
+		"gawk --sandbox --load=ext 1 f",
+		"gawk --sandbox --dump=/etc/x 1",
+	}
+	for _, command := range asks {
+		for _, mode := range allModes {
+			decision := Decide(command, cwd, home, set, mode)
+			if decision.Verdict != VerdictAsk || !strings.Contains(decision.Reason, "can execute or delete") {
+				t.Errorf("%s %q: got %q (%s), want ask for a file-writing awk option",
+					mode, command, decision.Verdict, decision.Reason)
+			}
+		}
+	}
+
+	allows := []string{
+		"awk --sandbox '{ print $3 }' f",
+		"gawk --sandbox -F, -v col=3 '{ print $col }' in.csv",
+		"ls | awk --sandbox '{ s += $5 } END { print s }'",
+		"awk --sandbox -f prog.awk f",
+		"/usr/bin/awk --sandbox 1 f",
+	}
+	for _, command := range allows {
+		for _, mode := range allModes {
+			if decision := Decide(command, cwd, home, set, mode); decision.Verdict != VerdictAllow {
+				t.Errorf("%s %q: got %q (%s), want allow", mode, command, decision.Verdict, decision.Reason)
+			}
+		}
 	}
 }
