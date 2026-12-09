@@ -41,3 +41,8 @@ install:
 ## clean: remove the built binary
 clean:
 	rm -f $(BINARY)
+
+coverage:
+	mkdir -p /tmp/cov && rm -rf /tmp/cov/*
+	GOCOVERDIR=/tmp/cov go test -count=1 ./...
+	go tool covdata percent -i=/tmp/cov
