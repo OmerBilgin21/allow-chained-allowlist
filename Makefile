@@ -6,7 +6,7 @@ LINT    := golangci-lint
 FUZZTIME          ?= 30s
 FUZZ_PARALLEL     ?= 8
 MUTATION_WORKERS  ?= 4
-MUTATION_EFFICACY ?= 93
+MUTATION_EFFICACY ?= 95
 MUTATION_COVERAGE ?= 97
 
 .PHONY: all build test mutate lint vet fmt tidy check clean install coverage
