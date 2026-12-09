@@ -56,12 +56,18 @@ Flow: `main.go` (flags) → `check.go` `RunCheck`/`DecideInput` (dispatch by kin
   1. any call matching a deny rule → **deny** immediately
   2. `cd` followed by a read-only `git` subcommand (when `--git-wrapper` is set) → **deny** with suggested wrapper calls
      (`gitwrapper.go`)
+  2b. `awk`/`gawk` (any path) whose first argument is not exactly `--sandbox` → **deny** with the corrected call
+     (`awk.go`), even if awk is not allowlisted. gawk's sandbox blocks `system()`, in-program redirects/pipes,
+     `getline` from commands and extensions; its file-writing options (`--dump-variables`, `--profile`,
+     `--pretty-print`, `--debug`, `--load`) are in `forbiddenTokens`.
   3. dynamic command name or `eval`/`source`/`.` → **ask**
   4. a call not in the allowlist → **ask** if the command has multiple calls, **silent** if it is a single call
   5. write redirect outside allowed roots (cwd + config `directories`; `/dev/null` always ok; plan mode never
      auto-approves writes) → **ask**
   6. allowed command using a dangerous flag (`forbiddenTokens`: `find -exec`, `fd -x`, `rg --pre`, `git config
-     --global`, …) → **ask**
+     --global`, write-by-flag like `sort -o` and `git diff --output`, …) → **ask**. `matchesForbiddenFlag` also
+     matches `--flag=value`, abbreviated long flags (`--outp`, git and GNU tools accept unique prefixes) and short
+     flags attached or grouped (`-o/x`, `-uo x`). `--` and a lone `-` never match.
   7. otherwise **allow**
 
   `NormalizeTokens` strips git global options (`-C`, `-c`, `--no-pager`, …) before matching. Inert builtins
@@ -99,7 +105,7 @@ No comments in code are allowed.
 - Mutation testing: a LIVED mutant means no test notices that change. Kill it with a test that asserts the behaviour,
   never by computing the expectation with the function being mutated. The known equivalent survivors (no observable
   behaviour change) are `gitwrapper.go` slice capacity, the `> 0`/`>= 0` and `>`/`>=` boundaries in
-  `NormalizeTokens`, `HasForbiddenToken`, `hasTokenPrefix`, `IsAllowedCommand` and the `~user` slash check in
+  `NormalizeTokens`, `hasTokenPrefix`, `IsAllowedCommand` and the `~user` slash check in
   `ResolvePath`. Anything else surviving is a test gap.
 
 ## Acceptance criteria for tasks:
