@@ -3,6 +3,8 @@ PKG     := .
 GO      ?= go
 LINT    := golangci-lint
 
+FUZZTIME ?= 30s
+
 .PHONY: all build test lint vet fmt tidy clean install
 
 all: build test
@@ -11,9 +13,9 @@ all: build test
 build:
 	$(GO) build -o $(BINARY) $(PKG)
 
-## test: run the full test suite with the race detector
+## test: run the full test suite with the race detector, then fuzz the decision invariants for $(FUZZTIME)
 test:
-	$(GO) test -race -count=1 -v ./...
+	$(GO) test -race -count=1 -v -fuzz=FuzzDecideInvariants -fuzztime=$(FUZZTIME) $(PKG)
 
 ## lint: run golangci-lint
 lint:
