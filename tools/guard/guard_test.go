@@ -271,11 +271,22 @@ func TestUnparsableGoFileIsAnError(t *testing.T) {
 }
 
 func TestBannedDirectoriesAreRejected(t *testing.T) {
-	for _, path := range []string{".pi/extensions/x.ts", "sub/.claude/settings.json"} {
+	for _, path := range []string{"sub/.pi/extensions/x.ts", "sub/.claude/settings.json", ".claude/x"} {
 		repo := newRepo(t)
 		writeFile(t, repo, path, "x")
 
 		expectOnly(t, messages(t, repo, Options{AllowProtected: true}), path, bannedMessage)
+	}
+}
+
+func TestRootPiDirectoryIsProtected(t *testing.T) {
+	repo := newRepo(t)
+	writeFile(t, repo, ".pi/extensions/factory.ts", "x")
+
+	expectOnly(t, messages(t, repo, Options{}), ".pi/extensions/factory.ts", protectedMessage)
+
+	if found := messages(t, repo, Options{AllowProtected: true}); len(found) != 0 {
+		t.Fatalf("owner change to .pi flagged: %q", found)
 	}
 }
 

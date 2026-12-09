@@ -129,13 +129,15 @@ the lint rules in a PR never changes what judges that PR.
   looks wrong, stop and say why in the PR description.
 - **Protected paths** (owner only): `invariants_test.go`, `tables_test.go`, `cases_test.go`, `cases/` (except exact
   spec copies), `specs/`, `research/`, `tools/guard/`, `lint/`, `.golangci.yml`, `Makefile`, `.github/`,
-  `AGENTS.md`.
+  `AGENTS.md`, `.pi/`.
 - **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
   `testdata/fuzz/` may only be added.
-- **Never commit** `.pi/` or `.claude/` directories anywhere in the tree.
+- **Never commit** `.claude/` directories, or `.pi/` directories below the root. The root `.pi/` is the pi factory
+  harness (`.pi/extensions/factory.ts`, skill `factory-ship`), loaded automatically by pi in this repo.
 - `lint/rules.go` (ruleguard, run by `make lint`) enforces: only `main.go` exits, only `main.go`/`check.go` write
   stdout, only `match.go` produces allow verdicts, no `panic`.
-- Commits, pushes and PRs go through the harness ship tools, never through bare `git commit`/`git push`/`gh`.
+- Commits, pushes and PRs go through the factory tools `factory_branch`, `factory_commit` (runs `make precommit`)
+  and `factory_pr` (runs `make check`), never through bare `git commit`/`git push`/`gh`, which pi blocks here.
 - Owner overrides are PR labels: `owner-change` (protected paths) and `test-change` (existing test lines).
 
 ## Acceptance criteria for tasks:
