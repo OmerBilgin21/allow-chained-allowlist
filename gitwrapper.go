@@ -20,9 +20,6 @@ var gitWrapperSubcommands = map[string]bool{
 	"rev-parse": true,
 }
 
-// TrackDirectory follows cd calls through the parsed command and returns the
-// directory writes would land in, plus whether any cd happened. The returned
-// directory is "" when a cd target could not be resolved.
 func TrackDirectory(calls []Call, cwd string, home string) (string, bool) {
 	directory := cwd
 	changed := false

@@ -27,9 +27,7 @@ func ResolvePath(target string, cwd string, home string) string {
 		if user, err := user.Lookup(name); err == nil && name != "" {
 			return filepath.Join(user.HomeDir, target[1+len(name):])
 		}
-		// Unknown user: keep the literal path so it can never be inside an
-		// allowed root — writes ask, reads stay silent instead of resolving
-		// relative to the cwd like bash would not.
+
 		return filepath.Clean(target)
 	}
 
@@ -61,9 +59,6 @@ func IsInsideRoots(resolved string, roots []string) bool {
 	return false
 }
 
-// CheckWrites resolves each write target against the tracked directory — the
-// current working directory, possibly moved by an earlier cd — so relative
-// targets do not get checked against a stale cwd.
 func CheckWrites(
 	writes []WriteTarget, directory string, home string, roots []string, mode string,
 ) []Redirect {

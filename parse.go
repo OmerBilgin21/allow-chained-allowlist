@@ -64,9 +64,7 @@ func parseScript(script string, depth int) (Parsed, error) {
 				}
 			}
 		case *syntax.DeclClause:
-			// export/declare/local/readonly surface as ordinary calls so they
-			// go through the allow/deny/ask pipeline; walking continues so
-			// substitutions inside the assigned values are still checked.
+
 			parsed.Calls = append(parsed.Calls, buildDeclCall(node))
 
 		case *syntax.CallExpr:

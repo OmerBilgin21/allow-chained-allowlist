@@ -12,9 +12,6 @@ import (
 	"testing"
 )
 
-// Harness: build the real binary once, run it as a subprocess with a fixture
-// HOME so no real config is ever read.
-
 var binPath string
 
 func TestMain(m *testing.M) {
@@ -27,17 +24,13 @@ func TestMain(m *testing.M) {
 	binPath = filepath.Join(dir, "allow-chained-allowlist")
 	buildArgs := []string{"build", "-o", binPath, "."}
 	if covDir := os.Getenv("GOCOVERDIR"); covDir != "" {
-		// Binary coverage: the subprocess binary writes .covinfo files into
-		// GOCOVERDIR on exit. runTool inherits GOCOVERDIR via os.Environ().
-		// Aggregate with: go tool covdata percent -i="$GOCOVERDIR"
 		buildArgs = append(buildArgs[:1], append([]string{"-cover"}, buildArgs[1:]...)...)
 		if err := os.MkdirAll(covDir, 0o755); err != nil {
 			echo("cannot create GOCOVERDIR: " + err.Error())
 			os.RemoveAll(dir)
 			os.Exit(1)
 		}
-		// Subprocesses run with cmd.Dir set to temp dirs, so the directory
-		// must be absolute to be found from there.
+
 		abs, err := filepath.Abs(covDir)
 		if err != nil {
 			echo("cannot resolve GOCOVERDIR: " + err.Error())
@@ -139,8 +132,6 @@ func fixtureHome(t *testing.T) (home string, cwd string) {
 	return home, cwd
 }
 
-// decide runs the --decide printing path and logs the command → verdict pair,
-// the "printing test" surface. Returns the parsed verdict and reason.
 func decide(t *testing.T, home, cwd, mode, command string) (string, string) {
 	t.Helper()
 
@@ -165,8 +156,6 @@ func decide(t *testing.T, home, cwd, mode, command string) (string, string) {
 func parseDecisionOutput(t *testing.T, stdout string) (string, string) {
 	t.Helper()
 
-	// The reason can be multi-line (the git wrapper suggestion), so only the
-	// first line is the verdict.
 	verdictLine, reasonBlock, _ := strings.Cut(stdout, "\n")
 	reasonBlock = strings.TrimRight(reasonBlock, "\n")
 
@@ -175,7 +164,6 @@ func parseDecisionOutput(t *testing.T, stdout string) (string, string) {
 	return verdict, reason
 }
 
-// decideJSON runs the stdin protocol path and returns the parsed verdict.
 func decideJSON(t *testing.T, home, cwd, mode, stdin string) (string, string) {
 	t.Helper()
 
@@ -194,8 +182,6 @@ func decideJSON(t *testing.T, home, cwd, mode, stdin string) (string, string) {
 
 	return output.Verdict, output.Reason
 }
-
-// Phase 1 — the two verified bypasses, expected to ask after the fixes.
 
 func TestBypassCdRelativeRedirect(t *testing.T) {
 	home, cwd := fixtureHome(t)
@@ -257,8 +243,6 @@ func TestBypassStillAllowsInRoot(t *testing.T) {
 	}
 }
 
-// Phase 2 — the --decide verdict corpus.
-
 type decideCase struct {
 	name          string
 	command       string
@@ -272,7 +256,6 @@ func TestDecideCorpus(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
 	cases := []decideCase{
-		// allow
 		{"single allowed", "ls -la", ModeDefault, VerdictAllow, "", false},
 		{"bare prefix command", "ls", ModeDefault, VerdictAllow, "", false},
 		{"chain allowed", "ls && git status --short", ModeDefault, VerdictAllow, "", false},
@@ -299,7 +282,6 @@ func TestDecideCorpus(t *testing.T) {
 		{"inert builtin chained", "test -f x && cat x", ModeDefault, VerdictAllow, "", false},
 		{"shift builtin", "shift", ModeDefault, VerdictAllow, "", false},
 
-		// deny
 		{"deny single", "git push", ModeDefault, VerdictDeny, "denied by", false},
 		{"deny wins in chain", "ls; git push origin", ModeDefault, VerdictDeny, "denied by", false},
 		{"deny python", "python x", ModeDefault, VerdictDeny, "denied by", false},
@@ -309,7 +291,6 @@ func TestDecideCorpus(t *testing.T) {
 		{"cd home then git", "cd ~ && git status", ModeDefault, VerdictDeny, "git-in.sh", false},
 		{"deny beats forced ask", "ls; $cmd; git push", ModeDefault, VerdictDeny, "denied by", false},
 
-		// ask
 		{"chain with unknown asks", "ls && make build", ModeDefault, VerdictAsk, "not in the allowlist:", false},
 		{"function body", "f() { ls; }; f", ModeDefault, VerdictAsk, "", false},
 		{"dynamic command name", `$cmd x`, ModeDefault, VerdictAsk, "only known at runtime", false},
@@ -342,8 +323,7 @@ func TestDecideCorpus(t *testing.T) {
 		{"sibling prefix trap", "echo hi > ~/projects-old/x", ModeDefault, VerdictAsk, "writes outside", false},
 		{"dynamic redirect", `echo hi > "$out"`, ModeDefault, VerdictAsk, "", false},
 		{"process substitution redirect", "ls > >(wc -l)", ModeDefault, VerdictAsk, "", false},
-		// export/declare/local/readonly surface as ordinary calls: single →
-		// silent, chained → ask, controllable via allow/deny rules.
+
 		{"export single is silent", "export X=1", ModeDefault, VerdictSilent, "", true},
 		{"export chained asks", "ls && export X=1", ModeDefault, VerdictAsk, "not in the allowlist:", false},
 		{"poisoned PATH chain asks", "export PATH=/tmp/evil:$PATH && git status", ModeDefault, VerdictAsk, "not in the allowlist:", false},
@@ -353,7 +333,6 @@ func TestDecideCorpus(t *testing.T) {
 		{"exec not inert chained", "ls && exec ls", ModeDefault, VerdictAsk, "not in the allowlist:", false},
 		{"unknown user redirect", "echo hi > ~bob/x", ModeDefault, VerdictAsk, "writes outside", false},
 
-		// silent
 		{"single unknown is silent", "make build", ModeDefault, VerdictSilent, "", true},
 		{"single rm is silent", "rm x", ModeDefault, VerdictSilent, "", true},
 		{"unknown inside loop", `for f in a b; do rm "$f"; done`, ModeDefault, VerdictSilent, "", true},
@@ -362,13 +341,11 @@ func TestDecideCorpus(t *testing.T) {
 		{"bash -c unknown", `bash -c 'rm x'`, ModeDefault, VerdictSilent, "", true},
 		{"dev stdout not exempt", "echo hi > /dev/stdout", ModeDefault, VerdictAsk, "writes outside", false},
 
-		// modes
 		{"default allows cwd write", "echo hi > notes.txt", ModeDefault, VerdictAllow, "", false},
 		{"plan blocks cwd write", "echo hi > notes.txt", ModePlan, VerdictAsk, "plan mode does not auto-approve writes", false},
 		{"plan allows dev null", "ls 2>/dev/null", ModePlan, VerdictAllow, "", false},
 		{"plan blocks allowed dir write", "ls > ~/projects/out.txt", ModePlan, VerdictAsk, "plan mode does not auto-approve writes", false},
 
-		// bypass fixes (Phase 1) through the corpus too
 		{"cd then relative write", "cd /tmp && echo hi > x.txt", ModeDefault, VerdictAsk, "writes outside", false},
 		{"cd dynamic then relative write", `cd $d && echo hi > x.txt`, ModeDefault, VerdictAsk, "unknown directory", false},
 	}
@@ -386,10 +363,6 @@ func TestDecideCorpus(t *testing.T) {
 	}
 }
 
-// The allow/deny config is the lever for decl statements: allowlisting
-// `export *` makes them friction-free, denying blocks them. Note the matcher
-// is string based, so per-variable denies like `export PATH *` do NOT catch
-// `export PATH=x` (one glued token); `export *` is the working lever.
 func TestDeclRulesAreConfigurable(t *testing.T) {
 	t.Run("allowlisted export makes the chain allow", func(t *testing.T) {
 		home, cwd := fixtureHome(t)
@@ -451,8 +424,6 @@ func TestDecideInterpreterVariable(t *testing.T) {
 	}
 }
 
-// Phase 3 — the stdin JSON protocol (the adapter contract).
-
 func TestStdinProtocol(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
@@ -491,7 +462,6 @@ func TestStdinProtocol(t *testing.T) {
 		}
 	})
 
-	// An empty read path defaults to the cwd, which is always a root.
 	t.Run("read with empty path allows cwd", func(t *testing.T) {
 		verdict, _ := decideJSON(t, home, cwd, ModeDefault, `{"kind":"read"}`)
 		if verdict != VerdictAllow {
@@ -549,7 +519,6 @@ func TestStdinProtocol(t *testing.T) {
 	})
 }
 
-// The adapters rely on a silent verdict producing literally zero stdout bytes.
 func TestSilentProtocolEmitsNoBytes(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
@@ -598,8 +567,6 @@ func TestProtocolOutputKeys(t *testing.T) {
 		t.Errorf("missing reason key in %v", keys)
 	}
 }
-
-// Phase 4 — --split printing.
 
 func TestSplitCLI(t *testing.T) {
 	home, cwd := fixtureHome(t)
@@ -695,8 +662,6 @@ func TestSplitCLI(t *testing.T) {
 	})
 }
 
-// Phase 5 — --dump-rules and config loading.
-
 func TestDumpRules(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
@@ -781,8 +746,6 @@ func TestDumpRules(t *testing.T) {
 	})
 }
 
-// Phase 6 — flags and error paths.
-
 func TestFlags(t *testing.T) {
 	home, cwd := fixtureHome(t)
 
@@ -815,8 +778,7 @@ func TestFlags(t *testing.T) {
 
 	t.Run("without git wrapper cd+git is not denied", func(t *testing.T) {
 		verdict, reason := decide(t, home, cwd, ModeDefault, "cd /tmp && git log")
-		// The decide helper always passes --git-wrapper git-in.sh, so run
-		// without it here.
+
 		_ = verdict
 		_ = reason
 
