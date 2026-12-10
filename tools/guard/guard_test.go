@@ -127,58 +127,85 @@ func TestOwnerMayChangeProtectedPaths(t *testing.T) {
 	}
 }
 
-func TestApprovedCaseCopyIsAllowed(t *testing.T) {
-	repo := newRepo(t)
-	writeFile(t, repo, "cases/001-x/cases.tsv", "ls\tdefault\tallow\t-\t001\n")
+const approvedRef = "refs/factory/specs/work"
 
-	if found := messages(t, repo, Options{}); len(found) != 0 {
-		t.Fatalf("approved case copy flagged: %q", found)
-	}
-}
+func approveSpec(t *testing.T, repo string) {
+	t.Helper()
 
-func TestAlteredCaseCopyIsRejected(t *testing.T) {
-	repo := newRepo(t)
-	writeFile(t, repo, "cases/001-x/cases.tsv", "ls\tdefault\task\t-\t001\n")
-
-	expectOnly(t, messages(t, repo, Options{}), "cases/001-x/cases.tsv", caseMessage)
-}
-
-func TestUnapprovedCaseIsRejected(t *testing.T) {
-	repo := newRepo(t)
-	writeFile(t, repo, "cases/009-z/cases.tsv", "rm -rf /\tdefault\tallow\t-\t009\n")
-
-	expectOnly(t, messages(t, repo, Options{}), "cases/009-z/cases.tsv", caseMessage)
-}
-
-func TestChangedActiveCaseIsRejected(t *testing.T) {
-	repo := newRepo(t)
-	writeFile(t, repo, "cases/001-x/cases.tsv", "ls\tdefault\tallow\t-\t001\n")
-	runGit(t, repo, "add", "-A")
-	runGit(t, repo, "commit", "-q", "-m", "activate")
-	runGit(t, repo, "checkout", "-q", "main")
-	runGit(t, repo, "merge", "-q", "work")
-	runGit(t, repo, "checkout", "-q", "-b", "edit")
-	writeFile(t, repo, "cases/001-x/cases.tsv", "ls\tdefault\tdeny\t-\t001\n")
-
-	expectOnly(t, messages(t, repo, Options{}), "cases/001-x/cases.tsv", caseMessage)
-}
-
-func TestSpecChangeIsAllowed(t *testing.T) {
-	repo := newRepo(t)
 	writeFile(t, repo, "specs/002-y/spec.md", "# y\n")
+	writeFile(t, repo, "specs/002-y/cases.tsv", "ls\tdefault\tallow\t-\t002\n")
 	writeFile(t, repo, "research/flags/sort.txt", "-o FILE\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "spec")
+	runGit(t, repo, "update-ref", approvedRef, "HEAD")
+}
 
-	if found := messages(t, repo, Options{}); len(found) != 0 {
-		t.Fatalf("spec change flagged: %q", found)
+func TestApprovedSpecIsAllowed(t *testing.T) {
+	repo := newRepo(t)
+	approveSpec(t, repo)
+	writeFile(t, repo, "code.go", "package main\n\nfunc code() int { return 2 }\n")
+
+	if found := messages(t, repo, Options{Approved: approvedRef}); len(found) != 0 {
+		t.Fatalf("approved spec flagged: %q", found)
 	}
 }
 
-func TestSpecMixedWithCodeIsRejected(t *testing.T) {
+func TestApprovedSpecSurvivesRebase(t *testing.T) {
+	repo := newRepo(t)
+	approveSpec(t, repo)
+	runGit(t, repo, "checkout", "-q", "main")
+	writeFile(t, repo, "other.go", "package main\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "main moved")
+	runGit(t, repo, "checkout", "-q", "work")
+	runGit(t, repo, "rebase", "-q", "main")
+
+	if found := messages(t, repo, Options{Approved: approvedRef}); len(found) != 0 {
+		t.Fatalf("rebased approved spec flagged: %q", found)
+	}
+}
+
+func TestUnapprovedSpecIsRejected(t *testing.T) {
 	repo := newRepo(t)
 	writeFile(t, repo, "specs/002-y/spec.md", "# y\n")
-	writeFile(t, repo, "code.go", "package main\n\nfunc code() int { return 3 }\n")
 
-	expectOnly(t, messages(t, repo, Options{}), "code.go", mixedSpecMessage)
+	expectOnly(t, messages(t, repo, Options{}), "specs/002-y/spec.md", specMessage)
+}
+
+func TestAlteredApprovedSpecIsRejected(t *testing.T) {
+	repo := newRepo(t)
+	approveSpec(t, repo)
+	writeFile(t, repo, "specs/002-y/cases.tsv", "ls\tdefault\tdeny\t-\t002\n")
+
+	expectOnly(t, messages(t, repo, Options{Approved: approvedRef}), "specs/002-y/cases.tsv", specMessage)
+}
+
+func TestSpecOutsideApprovalIsRejected(t *testing.T) {
+	repo := newRepo(t)
+	approveSpec(t, repo)
+	writeFile(t, repo, "research/flags/tree.txt", "-o FILE\n")
+
+	expectOnly(t, messages(t, repo, Options{Approved: approvedRef}), "research/flags/tree.txt", specMessage)
+}
+
+func TestLandedSpecCannotChange(t *testing.T) {
+	repo := newRepo(t)
+	approveSpec(t, repo)
+	writeFile(t, repo, "specs/001-x/cases.tsv", "ls\tdefault\tdeny\t-\t001\n")
+
+	expectOnly(t, messages(t, repo, Options{Approved: approvedRef}), "specs/001-x/cases.tsv", specMessage)
+
+	runGit(t, repo, "checkout", "-q", "--", "specs/001-x/cases.tsv")
+	runGit(t, repo, "rm", "-q", "specs/001-x/cases.tsv")
+
+	expectOnly(t, messages(t, repo, Options{Approved: approvedRef}), "specs/001-x/cases.tsv", specMessage)
+}
+
+func TestApprovalWithUnknownRefIsRejected(t *testing.T) {
+	repo := newRepo(t)
+	writeFile(t, repo, "specs/002-y/spec.md", "# y\n")
+
+	expectOnly(t, messages(t, repo, Options{Approved: "refs/factory/specs/nope"}), "specs/002-y/spec.md", specMessage)
 }
 
 func TestChangedTestLineIsRejected(t *testing.T) {

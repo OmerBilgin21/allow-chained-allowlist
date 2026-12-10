@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+branch=${1:?usage: scripts/verify <branch>}
+repo=$(git rev-parse --show-toplevel)
+
+head=$(git -C "$repo" rev-parse --verify "$branch^{commit}")
+base=$(git -C "$repo" rev-parse --verify "main^{commit}")
+
+if ! git -C "$repo" merge-base --is-ancestor "$base" "$head"; then
+  echo "verify: $branch is not based on the current main. Rebase it: git rebase main" >&2
+  exit 1
+fi
+
+flags=()
+if [ "${FACTORY_OWNER_OVERRIDE:-}" = 1 ]; then
+  flags=(--allow-protected --allow-test-change)
+fi
+approved=refs/factory/specs/$branch
+if git -C "$repo" rev-parse --quiet --verify "$approved" >/dev/null; then
+  flags+=(--approved "$approved")
+fi
+
+tmp=$(mktemp -d)
+cleanup() {
+  git -C "$repo" worktree remove --force "$tmp/work" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+git -C "$repo" worktree add --quiet --detach "$tmp/work" "$head"
+mkdir "$tmp/guard-src"
+git -C "$repo" archive "$base" go.mod tools/guard | tar -x -C "$tmp/guard-src"
+go -C "$tmp/guard-src" build -o "$tmp/guard" ./tools/guard
+
+echo "verify: guard (built from main)"
+"$tmp/guard" diff --repo "$tmp/work" --base "$base" "${flags[@]}"
+
+echo "verify: make check on $branch"
+make -C "$tmp/work" --no-print-directory check GUARD_BASE="$base" GUARD_FLAGS="${flags[*]}"
+
+if [ -n "$(git -C "$tmp/work" status --porcelain)" ]; then
+  echo "verify: make check changed files, run make fmt and commit:" >&2
+  git -C "$tmp/work" status --short >&2
+  exit 1
+fi
+
+echo "verify: $branch passed, ready to land: make land BRANCH=$branch"

@@ -104,7 +104,7 @@ No comments in code are allowed.
   never allow, plan mode never allows real writes, `bash -c` wrapping keeps a deny. Failing inputs land in `testdata/fuzz/` and are replayed by every later `go test`; commit them.
 - `tables_test.go`: `TestInertBuiltinsCeiling`, `TestCodeRunnersFloor` and `TestShellInterpretersFloor` pin the
   security tables. They are owned by the user, same rules as `invariants_test.go`.
-- `cases_test.go`: `TestCases` runs every row of `cases/*/cases.tsv` through the CLI against that directory's
+- `cases_test.go`: `TestCases` runs every row of `specs/*/cases.tsv` through the CLI against that directory's
   `config.json` (fixture `HOME` with `~/work` as cwd and `~/projects`). Owned by the user.
 - `tools/guard`: the diff/coverage gate, tested with throwaway git repos.
 - Security-relevant cases are named `TestBypass*`. Add one when fixing a bypass.
@@ -117,31 +117,36 @@ No comments in code are allowed.
 
 ## Factory rules
 
-Everything is local. A branch `agent/<name>` is the PR; the owner lands it on `main` with `make land BRANCH=...`, which
-runs the guard and `make check` in a temporary worktree and then fast-forwards `main`. The gates always use the guard
-**built from `main`**, so changing the guard, the Makefile or the lint rules on a branch never changes what judges it.
+Everything is local. A branch `agent/<name>` is the PR. When the agent stops on a clean `agent/*` branch, the pi
+harness runs `scripts/verify` (taken from `main`): the guard and `make check` in a temporary worktree, and sends the
+agent back while it fails, so a finished session means a verified branch. The owner lands with `make land
+BRANCH=...`, which runs no checks: it only fast-forwards `main`, so a branch verified against an older `main` must be
+rebased (and is then verified again) first. `make verify BRANCH=...` runs the verification by hand. The gates
+always use the guard and scripts **from `main`**, so changing them on a branch never changes what judges it.
 
 - **Git hooks** (installed by the owner with `make hooks`, from `main`): `pre-commit` rejects commits on `main` and
   runs the guard plus `make hook-checks` (fmt-check, vet, lint, tests); `reference-transaction` rejects any update of
-  `main` unless the owner sets `FACTORY_OWNER=1`.
+  `main` or `refs/factory/*` unless the owner sets `FACTORY_OWNER=1`.
 - **Specs** live in `specs/<id>-<slug>/` (`spec.md`, `config.json`, `cases.tsv`; format in
-  `specs/000-baseline/spec.md`). A spec branch touches nothing but `specs/` and `research/`.
-- **Implementing a spec** means making its cases pass: copy `config.json` and `cases.tsv` unchanged to
-  `cases/<id>-<slug>/` and change the code until `TestCases` and `make check` pass. Never edit an approved case; if one
-  looks wrong, stop and say why.
-- **Protected paths** (owner only): `invariants_test.go`, `tables_test.go`, `cases_test.go`, `cases/` (except exact
-  spec copies), `specs/`, `research/`, `tools/guard/`, `lint/`, `scripts/`, `.golangci.yml`, `Makefile`,
-  `.github/`, `AGENTS.md`, `.pi/`.
+  `specs/000-baseline/spec.md`) and only reach `main` together with their implementation. The owner commits a spec
+  on the branch `agent/<id>-<slug>` and runs `make approve`, which points `refs/factory/specs/<branch>` at it. The
+  guard then accepts `specs/` and `research/` content on that branch only if it is identical to the approved ref.
+- **Implementing a spec** means changing the code until its cases pass (`go test -run TestCases .`) and
+  `make check` passes. Never edit the spec; if it looks wrong, stop and say why.
+- **Protected paths** (owner only): `invariants_test.go`, `tables_test.go`, `cases_test.go`, `specs/` and
+  `research/` (except the approved spec of the branch), `tools/guard/`, `lint/`, `scripts/`, `.golangci.yml`,
+  `Makefile`, `.github/`, `AGENTS.md`, `.pi/`.
 - **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
   `testdata/fuzz/` may only be added.
 - **Never commit** `.claude/` directories, or `.pi/` directories below the root. The root `.pi/` is the pi factory
   harness (`.pi/extensions/factory.ts`, skill `factory-ship`), loaded automatically by pi in this repo. It blocks hook
-  bypasses (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`), `git config`, `git push` and `gh`, and sends the
-  agent back to work while uncommitted changes fail `make precommit`.
+  bypasses (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`, `OVERRIDE`), landing, `git config`, `git push` and `gh`. It sends the agent back to work while uncommitted changes fail
+  `make precommit` or the committed branch fails verification.
 - `lint/rules.go` (ruleguard, run by `make lint`) enforces: only `main.go` exits, only `main.go`/`check.go` write
   stdout, only `match.go` produces allow verdicts, no `panic`.
 - Owner overrides: `FACTORY_OWNER=1 git commit ...` (protected paths and test edits on a commit, commits on `main`)
-  and `make land BRANCH=... OVERRIDE=1` (landing a branch that changes protected paths or existing tests).
+  and `make verify BRANCH=... OVERRIDE=1` (verifying a branch that changes protected paths or existing tests, then
+  `make land`).
 
 ## Acceptance criteria for tasks:
 - The project must build via make build

@@ -86,7 +86,7 @@ func caseHome(t *testing.T, config []byte) (string, string) {
 }
 
 func TestCases(t *testing.T) {
-	directories, err := filepath.Glob(filepath.Join("cases", "*"))
+	directories, err := filepath.Glob(filepath.Join("specs", "*"))
 	if err != nil {
 		t.Fatal(err)
 	}

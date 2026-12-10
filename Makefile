@@ -17,7 +17,7 @@ BRANCH            ?=
 OVERRIDE          ?=
 
 .PHONY: all build test mutate lint vet fmt tidy check clean install coverage guard precommit fmt-check hook-checks \
-	hooks land
+	hooks verify approve land
 
 all: build test
 
@@ -83,9 +83,20 @@ hooks:
 		chmod +x "$$(git rev-parse --git-path hooks)/$$hook" && echo "installed $$hook from $(HOOKS_REF)"; \
 	done
 
-## land: run the full gate on BRANCH in a temporary worktree, then fast-forward main (owner only, on main)
+## verify: guard from main + make check on BRANCH in a temporary worktree
+verify:
+	@script=$$(mktemp) && git show main:scripts/verify > "$$script" && \
+		FACTORY_OWNER_OVERRIDE=$(OVERRIDE) bash "$$script" $(BRANCH); status=$$?; rm -f "$$script"; exit $$status
+
+## approve: mark the spec committed at HEAD as approved for the current branch (owner only)
+approve:
+	FACTORY_OWNER=1 git update-ref refs/factory/specs/$$(git branch --show-current) HEAD
+	@echo "approved specs/ and research/ at $$(git rev-parse --short HEAD) for $$(git branch --show-current)"
+
+## land: fast-forward main to BRANCH, runs no checks (owner only, on main)
 land:
-	FACTORY_OWNER_OVERRIDE=$(OVERRIDE) scripts/land $(BRANCH)
+	@script=$$(mktemp) && git show main:scripts/land > "$$script" && \
+		bash "$$script" $(BRANCH); status=$$?; rm -f "$$script"; exit $$status
 
 ## check: the decisive gate, a change is done only when this passes
 check: fmt vet build lint guard test coverage mutate

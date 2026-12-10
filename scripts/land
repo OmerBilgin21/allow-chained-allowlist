@@ -13,36 +13,7 @@ if [ -n "$(git -C "$repo" status --porcelain)" ]; then
   exit 1
 fi
 if ! git -C "$repo" merge-base --is-ancestor main "$branch"; then
-  echo "land: $branch is not based on the current main. Rebase it: git switch $branch && git rebase main" >&2
-  exit 1
-fi
-
-flags=()
-if [ "${FACTORY_OWNER_OVERRIDE:-}" = 1 ]; then
-  flags=(--allow-protected --allow-test-change)
-fi
-
-tmp=$(mktemp -d)
-cleanup() {
-  git -C "$repo" worktree remove --force "$tmp/work" >/dev/null 2>&1 || true
-  rm -rf "$tmp"
-}
-trap cleanup EXIT
-
-git -C "$repo" worktree add --quiet --detach "$tmp/work" "$branch"
-mkdir "$tmp/guard-src"
-git -C "$repo" archive main go.mod tools/guard | tar -x -C "$tmp/guard-src"
-go -C "$tmp/guard-src" build -o "$tmp/guard" ./tools/guard
-
-echo "land: guard (built from main)"
-"$tmp/guard" diff --repo "$tmp/work" --base main "${flags[@]}"
-
-echo "land: make check on $branch"
-make -C "$tmp/work" --no-print-directory check GUARD_FLAGS="${flags[*]}"
-
-if [ -n "$(git -C "$tmp/work" status --porcelain)" ]; then
-  echo "land: make check changed files (unformatted code?):" >&2
-  git -C "$tmp/work" status --short >&2
+  echo "land: $branch is not based on the current main. Tell the agent to rebase it onto main." >&2
   exit 1
 fi
 

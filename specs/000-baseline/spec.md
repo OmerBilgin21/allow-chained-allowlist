@@ -18,5 +18,7 @@ A spec is a directory `specs/<id>-<slug>/` with:
   - reason-substring: text the reason must contain, `-` for none
   - lines starting with `#` are ignored
 
-A spec is activated by an implementation PR copying `config.json` and `cases.tsv` unchanged to `cases/<id>-<slug>/`.
-`TestCases` runs every active case through the CLI. The guard rejects any copy that differs from the approved spec.
+`TestCases` runs every spec's cases through the CLI. A spec only exists on `main` together with its implementation:
+the owner commits it on the branch `agent/<id>-<slug>` and approves it with `make approve`, which points
+`refs/factory/specs/<branch>` at that commit. The guard rejects any spec content on the branch that differs from the
+approved ref, and any change to a spec that is already on `main`.

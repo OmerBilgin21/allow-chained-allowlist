@@ -12,6 +12,10 @@ flags=()
 if [ "${FACTORY_OWNER:-}" = 1 ]; then
   flags=(--allow-protected --allow-test-change)
 fi
+approved=refs/factory/specs/$(git branch --show-current)
+if git -C "$repo" rev-parse --quiet --verify "$approved" >/dev/null; then
+  flags+=(--approved "$approved")
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

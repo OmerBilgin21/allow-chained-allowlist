@@ -5,18 +5,20 @@ description: How to take a task in this repo from a branch to "ready to land". U
 
 # Shipping work in this repo
 
-A branch is the PR. You work on `agent/<name>`, commit there, and the owner lands it on `main` with `make land`.
-`main` cannot move without the owner, and every commit passes a gate.
+A branch is the PR. You work on `agent/<name>`, commit there, the harness verifies it, and the owner lands it on
+`main`. `main` cannot move without the owner, and every commit passes a gate.
 
-1. **Start**: `git switch -c agent/<name> main` (short kebab-case name; for a spec, its directory name).
-2. **Implement a spec**: copy `specs/<id>/config.json` and `specs/<id>/cases.tsv` unchanged into `cases/<id>/`, then
-   change code until `go test -run TestCases .` passes. Never edit the copied cases.
+1. **Start**: `git switch -c agent/<name> main` (short kebab-case name). For a spec, the owner has already created
+   `agent/<id>-<slug>` with the approved spec committed on it; work on that branch.
+2. **Implement a spec**: change code until `go test -run TestCases .` passes. Never edit anything in `specs/` or
+   `research/`; the guard rejects any difference from what the owner approved.
 3. **Commit** with plain `git add` / `git commit` after each logical step. The first message line says what changed,
    the body says why. The pre-commit hook runs the guard (built from `main`), fmt, vet, lint and tests; a rejected
    commit prints exactly what to fix.
-4. **Finish**: run `make check` (the full gate `make land` will run). When it passes and the tree is clean, reply
-   with the branch name, a short summary of what changed and why, and the line `ready to land: make land
-   BRANCH=agent/<name>`.
+4. **Finish**: commit everything and stop. When you stop on a clean `agent/*` branch, the harness verifies it (guard
+   from `main` plus `make check` in a fresh worktree). If it fails you are sent back with the output; fix, commit,
+   stop again. When it passes, reply with the branch name and a short summary of what changed and why. You can run
+   `make check` yourself earlier for faster feedback. You never land; the owner does.
 
 ## When the gate fails
 

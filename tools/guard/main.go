@@ -35,11 +35,12 @@ func runDiff(args []string, out io.Writer) int {
 	base := flags.String("base", "main", "base ref the change is compared against")
 	allowProtected := flags.Bool("allow-protected", false, "owner override: protected paths may change")
 	allowTestChange := flags.Bool("allow-test-change", false, "owner override: existing test lines may change")
+	approved := flags.String("approved", "", "ref holding the owner-approved specs/ and research/ for this branch")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 
-	options := Options{AllowProtected: *allowProtected, AllowTestChange: *allowTestChange}
+	options := Options{AllowProtected: *allowProtected, AllowTestChange: *allowTestChange, Approved: *approved}
 	violations, err := CheckDiff(*repo, *base, options)
 	if err != nil {
 		fmt.Fprintln(out, "guard:", err)

@@ -17,6 +17,7 @@ import (
 type Options struct {
 	AllowProtected  bool
 	AllowTestChange bool
+	Approved        string
 }
 
 type Violation struct {
@@ -33,7 +34,6 @@ var protectedPaths = []string{
 	"invariants_test.go",
 	"tables_test.go",
 	"cases_test.go",
-	"cases/",
 	"specs/",
 	"research/",
 	"tools/guard/",
@@ -57,8 +57,7 @@ var (
 		"protected path, only the owner changes it.",
 		"Revert this change; if the task truly needs it, stop and explain why in the PR description instead",
 	)
-	mixedSpecMessage = "spec PRs may only touch specs/ and research/. Split code changes into a separate PR"
-	testEditMessage  = sentences(
+	testEditMessage = sentences(
 		"existing test lines must not be removed or changed, tests may only grow.",
 		"Restore the original lines and add new tests instead",
 	)
@@ -75,9 +74,9 @@ var (
 		"they would load with full permissions. Delete it",
 	)
 	fuzzMessage = "fuzz corpus entries are regression inputs and may only be added, never changed or removed"
-	caseMessage = sentences(
-		"cases/ may only receive an exact copy of an approved spec file from specs/ on the base branch.",
-		"Copy it unchanged with: cp specs/<id>/<file> cases/<id>/<file>",
+	specMessage = sentences(
+		"specs/ and research/ hold what the owner approved for this branch and must match it exactly.",
+		"Restore the approved version: git checkout <approved ref> -- <path>; if the spec looks wrong, stop and say why",
 	)
 )
 
@@ -98,10 +97,9 @@ func CheckDiff(repo string, base string, options Options) ([]Violation, error) {
 	}
 
 	violations := []Violation{}
-	spec := isSpecChange(changes)
 
 	for _, change := range changes {
-		found, err := checkChange(repo, mergeBase, change, spec, options)
+		found, err := checkChange(repo, mergeBase, change, options)
 		if err != nil {
 			return nil, err
 		}
@@ -111,8 +109,8 @@ func CheckDiff(repo string, base string, options Options) ([]Violation, error) {
 	return violations, nil
 }
 
-func checkChange(repo, mergeBase string, change Change, spec bool, options Options) ([]Violation, error) {
-	violations, err := pathViolations(repo, mergeBase, change, spec, options)
+func checkChange(repo, mergeBase string, change Change, options Options) ([]Violation, error) {
+	violations, err := pathViolations(repo, change, options)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +127,7 @@ func checkChange(repo, mergeBase string, change Change, spec bool, options Optio
 	return append(violations, found...), nil
 }
 
-func pathViolations(repo, mergeBase string, change Change, spec bool, options Options) ([]Violation, error) {
+func pathViolations(repo string, change Change, options Options) ([]Violation, error) {
 	violations := []Violation{}
 	add := func(message string) {
 		violations = append(violations, Violation{Path: change.Path, Message: message})
@@ -143,22 +141,18 @@ func pathViolations(repo, mergeBase string, change Change, spec bool, options Op
 		add(fuzzMessage)
 	}
 
-	if !options.AllowProtected && !spec && isProtected(change.Path) {
-		allowed, err := isApprovedCase(repo, mergeBase, change)
+	if !options.AllowProtected && isProtected(change.Path) {
+		approved, err := isApproved(repo, options.Approved, change)
 		if err != nil {
 			return nil, err
 		}
 		switch {
-		case allowed:
-		case strings.HasPrefix(change.Path, "cases/"):
-			add(caseMessage)
+		case approved:
+		case hasAnyPrefix(change.Path, specPaths):
+			add(specMessage)
 		default:
 			add(protectedMessage)
 		}
-	}
-
-	if spec && !options.AllowProtected && !hasAnyPrefix(change.Path, specPaths) {
-		add(mixedSpecMessage)
 	}
 
 	if change.Status == 'D' && strings.HasSuffix(change.Path, "_test.go") && !options.AllowTestChange {
@@ -207,20 +201,6 @@ func goViolations(repo, mergeBase string, change Change, options Options) ([]Vio
 	return violations, nil
 }
 
-func isSpecChange(changes []Change) bool {
-	if len(changes) == 0 {
-		return false
-	}
-
-	for _, change := range changes {
-		if hasAnyPrefix(change.Path, specPaths) {
-			return true
-		}
-	}
-
-	return false
-}
-
 func isProtected(path string) bool {
 	return hasAnyPrefix(path, protectedPaths)
 }
@@ -247,13 +227,12 @@ func hasBannedSegment(path string) bool {
 	return false
 }
 
-func isApprovedCase(repo, mergeBase string, change Change) (bool, error) {
-	rest, ok := strings.CutPrefix(change.Path, "cases/")
-	if !ok || change.Status != 'A' {
+func isApproved(repo, ref string, change Change) (bool, error) {
+	if ref == "" || change.Status == 'D' || !hasAnyPrefix(change.Path, specPaths) {
 		return false, nil
 	}
 
-	approved, err := git(repo, "show", mergeBase+":specs/"+rest)
+	approved, err := git(repo, "show", ref+":"+change.Path)
 	if err != nil {
 		return false, nil
 	}
