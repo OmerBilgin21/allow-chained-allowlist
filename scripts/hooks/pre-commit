@@ -25,5 +25,11 @@ go -C "$tmp" build -o "$tmp/guard" ./tools/guard
 echo "pre-commit: guard (built from main)" >&2
 "$tmp/guard" diff --repo "$repo" --base main "${flags[@]}" >&2
 
+if [ -z "$(git -C "$repo" diff --cached --name-only | grep -v '^specs/')" ]; then
+  echo "pre-commit: spec-only commit, checking the spec format (its cases are checked once implemented)" >&2
+  make -C "$repo" --no-print-directory specs >&2
+  exit 0
+fi
+
 echo "pre-commit: fmt, vet, lint, tests" >&2
 make -C "$repo" --no-print-directory hook-checks >&2

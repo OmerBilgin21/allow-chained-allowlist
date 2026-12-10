@@ -19,3 +19,9 @@ fi
 
 FACTORY_OWNER=1 git -C "$repo" merge --ff-only --quiet "$branch"
 echo "land: main is now at $(git -C "$repo" rev-parse --short HEAD) ($branch)"
+
+git -C "$repo" branch --quiet -d "$branch"
+if git -C "$repo" rev-parse --quiet --verify "refs/factory/specs/$branch" >/dev/null; then
+  FACTORY_OWNER=1 git -C "$repo" update-ref -d "refs/factory/specs/$branch"
+fi
+echo "land: deleted $branch and its spec approval"

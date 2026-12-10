@@ -1,24 +1,28 @@
-# 000 baseline
-
-Status: active
+# 000 Baseline behaviour
 
 ## Intent
 
-Pin the behaviour the engine had when the factory was introduced, and document the spec format.
+Pin the behaviour the engine had when the factory was introduced, so later specs cannot silently change it.
 
-## Format
+## Background
 
-A spec is a directory `specs/<id>-<slug>/` with:
+The engine (`match.go` `Decide`) denies on deny rules, denies unsandboxed awk with a corrected call, asks for dynamic
+commands, eval and source, asks for unknown calls inside chains and stays silent for a single unknown call, asks for
+writes outside the allowed directories (and for every real write in plan mode), and asks for dangerous flags from
+`forbiddenTokens`.
 
-- `spec.md`: intent, research (flag classifications with quoted help lines), predicted verdict changes, risks.
-- `config.json`: the permission config the cases run against (same schema as the user config).
-- `cases.tsv`: one case per line, tab separated: `command  mode  verdict  reason-substring  spec-id`.
-  - mode: `default`, `plan`, `edit` or `all`
-  - verdict: `allow`, `ask`, `deny` or `silent`
-  - reason-substring: text the reason must contain, `-` for none
-  - lines starting with `#` are ignored
+## Research
 
-`TestCases` runs every spec's cases through the CLI. A spec only exists on `main` together with its implementation:
-the owner commits it on the branch `agent/<id>-<slug>` and approves it with `make approve`, which points
-`refs/factory/specs/<branch>` at that commit. The guard rejects any spec content on the branch that differs from the
-approved ref, and any change to a spec that is already on `main`.
+None, this spec records existing behaviour.
+
+## Behaviour
+
+No change. The cases pin one example per precedence step in all modes.
+
+## Risks
+
+None.
+
+## Open questions
+
+None.

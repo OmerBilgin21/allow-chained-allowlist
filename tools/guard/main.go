@@ -13,7 +13,7 @@ func main() {
 
 func run(args []string, out io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(out, "usage: guard diff|coverage [flags]")
+		fmt.Fprintln(out, "usage: guard diff|coverage|spec [flags]")
 		return 2
 	}
 
@@ -22,6 +22,8 @@ func run(args []string, out io.Writer) int {
 		return runDiff(args[1:], out)
 	case "coverage":
 		return runCoverage(args[1:], out)
+	case "spec":
+		return runSpec(args[1:], out)
 	default:
 		fmt.Fprintln(out, "unknown subcommand:", args[0])
 		return 2
@@ -79,6 +81,25 @@ func runCoverage(args []string, out io.Writer) int {
 
 	fmt.Fprintf(out, "guard: coverage %.1f%% (minimum %.1f%%)\n", percent, *minimum)
 	return 0
+}
+
+func runSpec(dirs []string, out io.Writer) int {
+	if len(dirs) == 0 {
+		fmt.Fprintln(out, "usage: guard spec <spec dir>...")
+		return 2
+	}
+
+	violations := []Violation{}
+	for _, dir := range dirs {
+		found, err := CheckSpec(dir)
+		if err != nil {
+			fmt.Fprintln(out, "guard:", err)
+			return 2
+		}
+		violations = append(violations, found...)
+	}
+
+	return report(out, violations, "guard: specs are well-formed")
 }
 
 func report(out io.Writer, violations []Violation, clean string) int {
