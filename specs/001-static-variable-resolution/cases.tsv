@@ -47,12 +47,27 @@ T=/etc/sha; T+=dow; cat "$T"	all	deny	full value	001
 T=x; T=(/etc/shadow); cat "$T"	all	deny	full value	001
 T=x; for i in 1 2; do cat "$T"; T=/etc/shadow; done	all	deny	before the	001
 T=-o; for i in; do T=a; done; sort "$T" f	all	deny	before the	001
-# loop variables are writes: any use denies, inside or after the loop
-T=/etc/shadow; for f in "$T"; do cat "$f"; done	all	deny	use the value directly	001
-for f in /etc/shadow x; do cat "$f"; done	all	deny	use the value directly	001
+# body-local plain assignments are fine when used only after them, in that body
+for f in a b; do d=/tmp; ls "$d"; done	all	allow	-	001
+for i in 1 2; do cat "$n"; n=/etc/shadow; done	all	deny	before the	001
+for f in a; do T=x; done; cat "$T"	all	deny	before the	001
+# loop variables: opaque inside their body, denied after it and when laundering values or flags
+for f in a b; do cat "$f"; done	all	allow	-	001
+for f in *.go; do cat "$f"; done	all	allow	-	001
+T=/etc/shadow; for f in "$T"; do cat "$f"; done	all	deny	loop list	001
+files="a b"; for f in $files; do cat "$f"; done	all	deny	loop list	001
+for f in -o; do sort "$f" x; done	all	deny	pass the flag directly	001
 for f in -o; do :; done; sort "$f" x	all	deny	use the value directly	001
-for f in a b; do cat "$f"; done	all	deny	use the value directly	001
-for f in *.go; do cat "$f"; done	all	deny	use the value directly	001
+for f in a; do f=x; cat "$f"; done	all	deny	new name	001
+for c in rm; do "$c" -rf /; done	all	ask	only known at runtime	001
+# frozen tests (decide_test.go, integration_test.go) keep their verdicts; chmod stands in for the fixture's unlisted rm
+files=$(ls); for f in $files; do grep -n foo "$f"; done	all	allow	-	001
+for f in *.go; do wc -l "$f"; done	all	allow	-	001
+ls | while read -r f; do cat "$f"; done	all	allow	-	001
+for f in a b; do chmod +x "$f"; done	all	silent	-	001
+ls; for f in a; do chmod +x "$f"; done	all	ask	not in the allowlist: chmod +x "$f"	001
+# a write without a later use is an ordinary call, as today
+declare X=1 && git status	all	ask	not in the allowlist	001
 # while read: file/pipe sources stay opaque, here-strings deny
 printf "%s\n" a | while read -r f; do cat "$f"; done	all	allow	-	001
 while read -r f; do cat "$f"; done < ~/projects/x.txt	all	allow	-	001

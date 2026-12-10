@@ -9,8 +9,9 @@ never is written in the chain (ambient — opaque exactly as today), or is set
 exactly once by a plain `NAME=value` statement; its quoted expansions are then
 substituted and the call is checked as if the value had been typed. **Any other
 way of writing a name the chain also uses is denied with the corrected form** —
-second assignments, `+=`, arrays, loop variables, namerefs, `read`-from-
-here-string, `printf -v`, `export U=…`, `${U:=…}`, and friends — so the agent is
+second assignments, `+=`, arrays, loop variables used after their loop,
+namerefs, `read`-from-here-string, `printf -v`, `export U=…` followed by a use
+of `U`, `${U:=…}`, and friends — so the agent is
 redirected to the one form that can be checked instead of being prompted about
 an unverifiable one. Unquoted expansions of known values are denied with a
 quoting hint (the shell may split them on an IFS the engine cannot see). Values
@@ -19,7 +20,10 @@ targets through variables stay out of scope and keep asking. This closes the
 existing holes where dangerous flags, denied commands or denied paths hide
 inside a variable (`T=-o; sort "$T" f`, `T=/etc/shadow; for f in "$T"; do cat
 "$f"; done`, `printf -v U %s -o; sort "$U" x` are allowed today) while making
-the common agent pattern "assign a path once, reuse it" safe and quiet.
+the common agent pattern "assign a path once, reuse it" safe and quiet. Common
+loop shapes (`for f in *.go; do wc -l "$f"; done`, `files=$(ls); for f in
+$files; do …; done`, `cmd | while read -r f; do …; done`) keep today's verdicts;
+existing tests pin them.
 
 ## Background
 
@@ -156,13 +160,23 @@ not allowlisted, and the reason carries the corrected call.
 |---|---|---|---|
 | second plain assignment to a used name (`T=a; T=b`) | deny | "new name" | use a new name for the new value |
 | `+=`, array `T=(...)`, indexed `T[i]=...` (`T=/etc/sha; T+=dow`) | deny | "full value" | write the full value in one plain assignment |
-| assignment inside a loop/if/case/function body (`for ...; do ...; T=x; done`) | deny | "before the" | assign it before the loop/call |
-| use of a `for`/`select` loop variable, inside or after the loop (`for f in -o; do :; done; sort "$f" x`) | deny | "use the value directly" | use the value directly, or assign it plainly |
+| assignment inside a loop/if/case/function body to a name that is also assigned or used outside that body, or used in that body before the assignment (`T=x; for ...; do cat "$T"; T=y; done`) | deny | "before the" | assign it before the loop, or before its first use in the body |
+| use of a `for`/`select` loop variable **after** its loop (`for f in -o; do :; done; sort "$f" x`) | deny | "use the value directly" | use the value directly, or assign it plainly |
+| a `for`/`select` list word that expands a **known** plain name (`for f in "$T"`, `for f in $files` with `files="a b"`) | deny | "loop list" | write the values directly into the loop list |
+| a static `for`/`select` list word starting with `-` (`for f in -o`) | deny | "pass the flag directly" | pass the flag directly to the command |
 | nameref (`declare -n R=T`, `local -n`, `readonly -n`) when a involved name is used | deny | "alias" | use `$T` directly |
 | assignment inside an inlined `bash -c` script to a name also written/used outside (`T=-o; bash -c 'T=x'; sort "$T" f`) | deny | "different name" | use a different name in the inner script |
 | `read NAME` from a here-string/heredoc (`read U <<< -o`, `while read -r f; ... done <<< -o`) | deny | "assign it as" | assign it as a plain assignment |
 | `mapfile`/`readarray`, `printf -v NAME`, `getopts SPEC NAME`, `let`, `declare`/`local`/`readonly`/`export NAME=value`, `${NAME:=v}`/`${NAME=v}`/`${NAME?=v}` | deny | "assign it as" | assign it as a plain assignment |
 | `unset NAME` on a used name | deny | "removes" | the name may only be set once, plainly |
+
+The writer rows (`read` from a here-string, `mapfile`, `printf -v`, `getopts`,
+`let`, `declare`/`local`/`readonly`/`export NAME=value`, `unset`) are deny forms
+only when the chain **uses** the name after the write; inside a loop, any use
+in the same loop counts as after. A write to a name the chain does not use
+afterwards is an ordinary call, checked as today
+(`export PATH=/tmp/evil:$PATH && git status` keeps asking "not in the
+allowlist" when `export` is unlisted).
 
 The invariant is "one plain assignment per used name; every other write is a
 deny form". The table is the detection surface for the forms that exist today;
@@ -170,10 +184,33 @@ an exotic or future writer the engine does not recognize leaves the name
 ambient (the documented residual below), so the rule stays honest without
 naming every builtin.
 
-**Loop variables are writes, not uses.** `for f in ...` / `select f in ...`
-writes `f` in the chain; `f` keeps its value after the loop, so any use of `f`
-(inside or after the body) is denied with "use the value directly". There is
-no set-based or opaque treatment of loop variables.
+**Loop variables are opaque inside their own body, denied after it.** Inside
+the body of `for f in ...` / `select f in ...`, `f` behaves exactly as today:
+opaque, no substitution, no ask, no deny. `for f in *.go; do wc -l "$f"; done`
+allows, `for f in a b; do rm "$f"; done` stays a single unmatched call (silent)
+with the reason `not in the allowlist: rm "$f"`. Three shapes are denied with a
+corrected form:
+
+- a use of `f` **after** the loop (`f` keeps its last value): "use the value
+  directly";
+- a list word that expands a **known** plain name (`for f in "$T"`): "write the
+  values directly into the loop list" — the laundering path from a checked
+  value into an opaque one;
+- a static list word starting with `-` (`for f in -o`): "pass the flag
+  directly".
+
+List words with **unknown** plain names (`files=$(ls); for f in $files`) are
+not uses in the ask sense: word splitting is the point of a loop list, the
+values come from a command that is checked on its own, and `f` stays opaque.
+List words with **ambient-sourced** plain names follow the normal
+"reference them directly" deny. A plain assignment to `f` inside its own body
+is a second write ("new name").
+
+**Assignments inside a loop body** are plain assignments like any other when
+the name is assigned only there, used only in that body, and every use comes
+after the assignment in the body
+(`for f in a b; do d=/tmp; ls "$d"; done` allows). Otherwise they are the
+"before the" deny form above.
 
 **The `while read` carve-out** (the one writer form agents really need):
 `while read -r f; do ...; done < file` and `cmd | while read -r f; do ...;
@@ -246,10 +283,16 @@ tokens.
 - `T=x; T=(/etc/shadow); cat "$T"`: allow -> **deny** "full value"
 - `T=x; for i in 1 2; do cat "$T"; T=/etc/shadow; done`: allow -> **deny**
   "before the"
-- `T=/etc/shadow; for f in "$T"; do cat "$f"; done`: allow -> **deny** "use
-  the value directly"
+- `T=/etc/shadow; for f in "$T"; do cat "$f"; done`: allow -> **deny** "loop
+  list"
+- `for f in -o; do sort "$f" x; done`: allow -> **deny** "pass the flag
+  directly"
 - `for f in -o; do :; done; sort "$f" x`: allow -> **deny** "use the value
   directly"
+- `for f in *.go; do wc -l "$f"; done`, `for f in a b; do cat "$f"; done`,
+  `files=$(ls); for f in $files; do grep -n foo "$f"; done`: allow -> allow
+  (loop variable opaque inside its body)
+- `for f in a b; do rm "$f"; done` (rm unlisted, not denied): silent -> silent
 - `printf "%s\n" a | while read -r f; do cat "$f"; done`: allow -> allow
   (carve-out); `while read -r f; ... done <<< -o`: allow -> **deny** "assign
   it as"
@@ -266,6 +309,27 @@ tokens.
 - `T=x` alone: allow -> allow; `T=x; sleep 1`: silent -> silent
 - `cmd > "$T"` with known `T`: ask -> ask (unchanged)
 
+### Compatibility with existing tests
+
+Existing tests are frozen and keep their verdicts and reasons; this spec must
+not contradict them. The ones touching this feature, pinned again as case rows
+(with `grep *` and `wc *` in this spec's config, and `chmod` standing in for
+the fixture's unlisted `rm`, because this config denies `rm *`):
+
+- `decide_test.go:60`, `integration_test.go:282`:
+  `files=$(ls); for f in $files; do grep -n foo "$f"; done` -> allow
+- `decide_test.go:61`, `integration_test.go:283`:
+  `for f in *.go; do wc -l "$f"; done` -> allow
+- `decide_test.go:62`, `integration_test.go:284`:
+  `ls | while read -r f; do cat "$f"; done` -> allow
+- `decide_test.go:65`, `integration_test.go:357`:
+  `for f in a b; do rm "$f"; done` -> silent
+- `decide_test.go:115`: `ls; for f in a; do rm "$f"; done` -> ask, reason
+  exactly `not in the allowlist: rm "$f"` (the loop variable is not substituted
+  into the display)
+- `integration_test.go:348`: `export PATH=/tmp/evil:$PATH && git status` ->
+  ask "not in the allowlist:" (a write without a later use is an ordinary call)
+
 ## Risks
 
 Bypass attempts considered and how the cases cover them:
@@ -275,8 +339,12 @@ Bypass attempts considered and how the cases cover them:
   /`, brace form `"${S}"`): substitution before deny/forbidden checks.
 - Uses hidden in child shells (`sort "$T" f | cat`, `(cat "$T")`,
   `$(cat "$T")`): child-shell uses resolve against the parent table.
-- Iterator laundering (`for f in "$T"`, `for f in -o` used after the loop):
-  loop variables are deny forms, inside and after the body.
+- Iterator laundering: a known value fed into a loop list (`for f in "$T"`)
+  denies "loop list"; a literal flag in a loop list (`for f in -o`) denies
+  "pass the flag directly"; a loop variable used after its loop denies "use
+  the value directly". Inside its body the loop variable is opaque, as today.
+- Command names through a loop variable (`for c in rm; do "$c" -rf /; done`):
+  the opaque name is dynamic and asks, as today.
 - Nameref aliasing (`declare -n R=T; R=-o`): deny form "alias".
 - Value smuggling through writers (`printf -v U %s -o`, `declare U=-o`,
   `export U=-o`, `read U <<< -o`, `${U:=-o}`, `while read ... <<< -o`): deny
@@ -314,6 +382,16 @@ Residual risks accepted:
 
 - Ambient env vars stay opaque (`sort "$SOME_ENV_VAR"` still allowed): today's
   behaviour, unchanged; the owner chose not to resolve env vars.
+- Literal non-flag loop lists stay opaque inside the body
+  (`for f in /etc/shadow x; do cat "$f"; done` allows): path deny rules are
+  matched on the written text, and a set-based check is out of scope. Flags in
+  loop lists are denied, so `forbiddenTokens` cannot be bypassed this way.
+- Writes to environment-affecting names without a later use
+  (`export PATH=/tmp/evil:$PATH && git status`) stay ordinary calls, as today;
+  poisoned-environment chains are out of scope for this spec.
+- Values from command substitution still ask on use, including inside loop
+  bodies (`for f in *.go; do n=$(wc -l < "$f"); echo "$n"; done` asks at the
+  `echo`).
 - Exotic or future writers the engine does not recognize (`wait -p`, `coproc`,
   whatever bash adds next) leave the name ambient. The invariant ("one plain
   assignment per used name") is stated so new forms join the deny family, but
@@ -337,8 +415,10 @@ allowed call, quoted glob values (`ls "$T"` with `T="f*"`), brace form,
 tilde-carrying transitive values, quoted command names, `cd` through a known
 variable (including its effect on relative writes), `cd /tmp && T=x && cat
 "$T"` (conditional chain assignment), `export U` without a value (ambient,
-allowed), pipe/file `while read` loops (opaque, allowed), and the redirect
-cases which must keep asking in all three modes.
+allowed), pipe/file `while read` loops (opaque, allowed), glob, literal and
+command-substitution `for` loops (opaque loop variable, allowed), body-local
+plain assignments, writes without a later use (ordinary calls), and the
+redirect cases which must keep asking in all three modes.
 
 ## Open questions
 
