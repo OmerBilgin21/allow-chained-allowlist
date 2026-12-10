@@ -1,0 +1,85 @@
+Source: man bash (bash 5.x, man-db), sections quoted verbatim.
+
+SIMPLE COMMAND EXPANSION:
+     When the shell executes a simple command, it performs the following expan‐
+     sions, assignments, and redirections, from left to right, in the following
+     order.
+
+     1.	    The words that the parser has marked as variable assignments (those
+	    preceding  the  command name) and redirections are saved for later
+	    processing.
+
+     2.	    The words that are not variable assignments or redirections are ex‐
+	    panded.  If any words remain after expansion,  the	first  word  is
+	    taken to be the name of the command and the remaining words are the
+	    arguments.
+
+     3.	    Redirections are performed as described above under REDIRECTION.
+
+     4.	    The	 text  after  the = in each variable assignment undergoes tilde
+	    expansion, parameter expansion,  command  substitution,  arithmetic
+	    expansion, and quote removal before being assigned to the variable.
+
+     If  no  command  name results, the variable assignments affect the current
+     shell environment.  In the case of such a command (one that consists  only
+     of assignment statements and redirections), assignment statements are per‐
+     formed before redirections.  Otherwise, the variables are added to the en‐
+     vironment of the executed command and do not affect the current shell en‐
+     vironment.
+
+=> Consequences for this spec:
+   - `T=x cmd "$T"` expands "$T" with the PRE-assignment value (step 2 before
+     step 4), and the prefix assignment does NOT persist to later commands.
+     Bare assignments (no command name) DO affect the shell environment.
+
+SHELL GRAMMAR / Simple Commands:
+     A	simple	command is a sequence of optional variable assignments followed
+     by blank-separated words and redirections, and terminated by a control op‐
+     erator.
+
+COMMAND EXECUTION ENVIRONMENT:
+     If any parameter assignments, as described above in PARAMETERS, appear be‐
+     fore a simple command, the variable assignments are part of that command's
+     environment for as long as it executes.  These assignment	statements  af‐
+     fect only the environment seen by that command.
+
+PARAMETERS ($@ entry, word splitting):
+     ... In contexts where word  expansions  are  performed,  those  words are
+     subject to further word splitting and pathname expansion.  When the expan‐
+     sion occurs within double quotes, it expands to a single word ...
+
+=> Consequences for this spec:
+   - Splitting depends on the effective IFS, which the engine cannot observe:
+     it can be set in the chain itself or inherited from the caller's
+     environment. Red-team probes (findings 1 of the spec review):
+       IFS=X; T="inX-oXout"; set -- $T   -> fields [in] [-o] [out]
+     so `sort $T` runs `sort in -o out` (writes a file via forbidden -o), and
+       IFS=X; W="catX/etc/shadow"; $W
+     runs the denied `cat /etc/shadow`. Checking unquoted values only against
+     shell whitespace/globs is NOT sufficient.
+   - Rule adopted: substitute only QUOTED expansions of known variables; an
+     unquoted expansion of a tracked known variable always asks.
+   - A quoted expansion is always one word -> safe to substitute.
+
+SCOPE QUOTES (man bash, same file, added for red-team round 2):
+
+   (list)
+	    list is executed in a subshell ... Variable as‐
+	    signments and builtin commands that affect the shell's  environment
+	    do	not  remain  in effect after the command completes.
+
+   { list; }
+	    list is executed in the current shell environment.  ...  This is known as a group
+	    command.
+
+   Pipelines: "Each command in a multi-command pipeline, where pipes are created,
+   is executed in a subshell, which is a separate process."
+
+   Command substitution: "Bash performs the expansion by executing command in a
+   subshell environment and replacing the command substitution with the standard
+   output of the command".
+
+=> Consequences: assignments inside ( ), $( ), pipeline segments and background
+   jobs never affect the parent chain (ignore them); assignments inside { },
+   for/while/until/if/case bodies and function bodies DO affect the parent and
+   may run multiple times or not at all (invalidate the name to unknown).

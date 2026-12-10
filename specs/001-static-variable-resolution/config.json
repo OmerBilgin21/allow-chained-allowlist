@@ -1,0 +1,9 @@
+{
+  "directories": ["~/projects", "/tmp"],
+  "allow": {
+    "bash": ["ls *", "cat *", "sort *", "rg *", "awk *", "git config *", "git status *", "cd *", "export *", "unset *", "printf *"]
+  },
+  "deny": {
+    "bash": ["python *", "rm *", "cat /etc/shadow"]
+  }
+}

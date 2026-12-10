@@ -1,0 +1,108 @@
+# command	mode	verdict	reason-substring	spec-id
+# headline: clipboard file assigned once, reused via quoted variable
+T=/tmp/pi-clipboard-77568906-0ee4-4f8f-acce-143374d88cb9.png; cat "$T"	all	allow	-	001
+T=/tmp/pi-clipboard-1.png; cat "$T" && ls	all	allow	-	001
+T=/tmp/pi-clipboard-1.png; cat "$T" > /tmp/copy.txt	default	allow	-	001
+T=/tmp/pi-clipboard-1.png; cat "$T" > /tmp/copy.txt	edit	allow	-	001
+T=/tmp/pi-clipboard-1.png; cat "$T" > /tmp/copy.txt	plan	ask	plan mode does not auto-approve writes	001
+# brace form behaves identically
+T=x; cat "${T}"	all	allow	-	001
+S=/etc/shadow; cat "${S}"	all	deny	denied by the permission config	001
+# plain assignments are inert, even conditional chain elements
+T=x	all	allow	-	001
+T=x; ls	all	allow	-	001
+T=x; sleep 1	all	silent	-	001
+T=$(ls)	all	allow	-	001
+T=; cat "$T"	all	allow	-	001
+cd /tmp && T=x && cat "$T"	all	allow	-	001
+# a multi-assignment statement records every name
+A=1 B=/etc/shadow; cat "$B"	all	deny	denied by the permission config	001
+# transitive resolution, including a tilde-carrying base
+A=/etc; S=$A/shadow; cat "$S"	all	deny	denied by the permission config	001
+A=~/projects; S=$A/x; cat "$S"	all	allow	-	001
+# deny rules, forbidden flags and code runners on resolved quoted values
+S=/etc/shadow; cat "$S"	all	deny	denied by the permission config	001
+T=rm; "$T" -rf /	all	deny	denied by the permission config	001
+T=python; "$T" x.py	all	deny	denied by the permission config	001
+T=ls; "$T" -la	all	allow	-	001
+T=eval; "$T" ls	all	ask	runs code that cannot be checked	001
+T=-o; sort "$T" /tmp/x f	all	ask	can execute or delete	001
+T=--global; git config "$T" user.name x	all	ask	can execute or delete	001
+T=--pre; rg "$T" vim pattern	all	ask	can execute or delete	001
+T=--sandbox; awk "$T" '{print $0}' f	all	allow	-	001
+T=-f; awk "$T" '{print $0}' f	all	deny	awk without --sandbox	001
+# unquoted expansions deny with a quoting hint: IFS, splitting, globs, empty
+T="a b"; cat $T	all	deny	not quoted	001
+T="f*"; ls $T	all	deny	not quoted	001
+T="f*"; ls "$T"	all	allow	-	001
+T=ls; $T -la	all	deny	not quoted	001
+T=; cat $T	all	deny	not quoted	001
+IFS=X; T="inX-oXout"; sort $T	all	deny	not quoted	001
+IFS=X; W="catX/etc/shadow"; $W	all	deny	not quoted	001
+# a name gets exactly one plain assignment; every other write denies with a corrected form
+T=a; T=b; cat "$T"	all	deny	new name	001
+T=a; T=$(ls); cat "$T"	all	deny	new name	001
+T=$(ls); T=x; cat "$T"	all	deny	new name	001
+T=/etc/sha; T+=dow; cat "$T"	all	deny	full value	001
+T=x; T=(/etc/shadow); cat "$T"	all	deny	full value	001
+T=x; for i in 1 2; do cat "$T"; T=/etc/shadow; done	all	deny	before the	001
+T=-o; for i in; do T=a; done; sort "$T" f	all	deny	before the	001
+# loop variables are writes: any use denies, inside or after the loop
+T=/etc/shadow; for f in "$T"; do cat "$f"; done	all	deny	use the value directly	001
+for f in /etc/shadow x; do cat "$f"; done	all	deny	use the value directly	001
+for f in -o; do :; done; sort "$f" x	all	deny	use the value directly	001
+for f in a b; do cat "$f"; done	all	deny	use the value directly	001
+for f in *.go; do cat "$f"; done	all	deny	use the value directly	001
+# while read: file/pipe sources stay opaque, here-strings deny
+printf "%s\n" a | while read -r f; do cat "$f"; done	all	allow	-	001
+while read -r f; do cat "$f"; done < ~/projects/x.txt	all	allow	-	001
+while read -r f; do cat "$f"; done <<< -o	all	deny	assign it as	001
+# writers to a used name deny with the plain-assignment alternative
+printf -v U %s -o; sort "$U" x	all	deny	assign it as	001
+declare U=-o; sort "$U" x	all	deny	assign it as	001
+export U=-o; sort "$U" x	all	deny	assign it as	001
+read U <<< -o; sort "$U" x	all	deny	assign it as	001
+sort "${U:=-o}" f	all	deny	assign it as	001
+: "${U:=-o}"; sort "$U" f	all	deny	assign it as	001
+T=x; unset T; cat "$T"	all	deny	removes	001
+export U; cat "$U"	all	allow	-	001
+# namerefs alias a used name: deny
+T=x; declare -n R=T; R=-o; sort "$T" f	all	deny	alias	001
+# bash -c: own table seeded from prefix assignments; collisions deny
+T=-o; bash -c 'T=x'; sort "$T" f	all	deny	different name	001
+T=/etc/shadow bash -c 'cat "$T"'	all	deny	denied by the permission config	001
+bash -c 'T=/tmp/x; cat "$T"'	all	allow	-	001
+bash -c 'T=/etc/shadow; cat "$T"'	all	deny	denied by the permission config	001
+# uses inside child shells resolve against the parent table
+T=-o; sort "$T" f | cat	all	ask	can execute or delete	001
+T=/etc/shadow; (cat "$T")	all	deny	denied by the permission config	001
+T=/etc/shadow; ls $(cat "$T")	all	deny	denied by the permission config	001
+# operator and indexed expansions of plain names fail closed
+T="X/etc/shadow"; cat "${T#X}"	all	ask	cannot be computed	001
+T=S; S=/etc/shadow; cat "${!T}"	all	ask	cannot be computed	001
+T=x; cat "${T[0]}"	all	ask	cannot be computed	001
+# ambient-sourced unknowns deny with the direct-reference alternative
+T=$UNSET_VAR; cat "$T"	all	deny	reference them directly	001
+T=$HOME/x; cat "$T"	all	deny	reference them directly	001
+U=$HOME; cat "$U"	all	deny	reference them directly	001
+# other unknown values hard-ask; denied inner commands still deny
+T=$(ls); cat "$T"	all	ask	only known at runtime	001
+T=$(ls); U=$T; cat "$U"	all	ask	only known at runtime	001
+T=$((1+1)); cat "$T"	all	ask	only known at runtime	001
+T=$HOME$(ls)/x; cat "$T"	all	ask	only known at runtime	001
+T=$'\x2do'; sort "$T" f	all	ask	only known at runtime	001
+T=$(python x.py); cat "$T"	all	deny	denied by the permission config	001
+# ambient env vars stay opaque (false-positive guard)
+cat "$HOME/.ssh/id_rsa"	all	allow	-	001
+cat "$NOPE"	all	allow	-	001
+# redirect targets through variables keep asking in every mode
+T=~/projects/out.txt; ls > "$T"	default	ask	writes outside your allowed directories	001
+T=~/projects/out.txt; ls > "$T"	edit	ask	writes outside your allowed directories	001
+T=~/projects/out.txt; ls > "$T"	plan	ask	plan mode does not auto-approve writes	001
+# cd through a known variable feeds directory tracking
+T=~/projects; cd "$T" && ls	all	allow	-	001
+T=/tmp; cd "$T" && ls > rel.txt	default	allow	-	001
+T=/etc; cd "$T" && ls > rel.txt	default	ask	writes outside your allowed directories	001
+# control-flow bodies are command contexts
+T=/etc/shadow; if [[ "$T" == /etc/shadow ]]; then cat "$T"; fi	all	deny	denied by the permission config	001
+T=/etc/shadow; case "$T" in /etc/shadow) cat "$T";; esac	all	deny	denied by the permission config	001

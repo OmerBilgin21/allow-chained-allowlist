@@ -1,0 +1,120 @@
+Measured with the engine at the time of research (researcher's real
+~/.config/agent-permissions/config.json, which allowlists cat/ls/sort/etc and
+denies python/rm; cwd = repo root), default mode, via
+`go run . --decide '<cmd>' --cwd "$PWD" --mode default` and `--split`.
+Verdicts that depend on the allowlist are noted.
+
+=== T=/tmp/x.png; cat "$T"
+split: 1  cat "$T"            (the bare assignment is dropped by the parser)
+verdict: allow                (cat * prefix rule matches the opaque token)
+
+=== T=/tmp/x.png; cat a.png > "$T"
+split: 1  cat a.png / write BLOCKED "$T" -> (computed at runtime)
+verdict: ask  "writes outside your allowed directories: \"$T\" resolves to (computed at runtime)"
+
+=== T=~/projects/out.txt; ls > "$T"
+verdict: ask  (same reason — redirect target through a variable is never static)
+
+=== T=$(rm -rf /); cat "$T"
+split: 1  rm -rf /   2  cat "$T"     (command substitution is walked)
+verdict: ask  "not in the allowlist: rm -rf /"   (rm not allowlisted here)
+
+=== T=$(python x.py); ls "$T"
+verdict: deny  "denied by the permission config: python x.py"
+
+=== T=rm; $T -rf /
+split: 1  $T -rf /  (dynamic)
+verdict: ask  "the command name is only known at runtime: $T -rf /"
+
+=== T=1; ls "$T"
+verdict: allow
+
+=== T=-o; sort "$T" /tmp/x f
+verdict: allow   *** HOLE: sort -o hidden in a variable slips forbiddenTokens ***
+
+=== T=--sandbox; awk "$T" "{print}" f
+verdict: deny  "awk without --sandbox ..." with corrected call awk --sandbox '"$T"' ...
+(the sandbox check sees the literal "$T", not --sandbox)
+
+=== T=-f; awk "$T" "{print}" f
+verdict: deny (same)
+
+=== T=eval; $T ls
+verdict: ask  "the command name is only known at runtime: $T"
+(dynamic check fires before any substitution could reveal eval)
+
+=== A=foo; B=$A/bar; cat "$B"
+verdict: allow (cat * matches opaque "$B"; nothing is tracked)
+
+=== T=$(ls); cat "$T"
+verdict: allow (inner ls allowed, value opaque, cat * matches)
+
+=== T=$HOME/x; cat "$T"
+verdict: allow
+
+=== cat "$HOME/.ssh/id_rsa"
+verdict: allow (cat * matches; env vars opaque)
+
+=== cd "$T" && ls        (T never assigned)
+verdict: allow
+
+=== T=x
+verdict: allow  (assignment dropped, no calls, no writes -> allow)
+
+=== T=x; sleep 1
+verdict: silent (assignment dropped -> single remaining call sleep, not allowlisted)
+
+=== T=$(ls)
+verdict: allow
+
+=== T="a b"; cat $T
+verdict: allow (opaque token; cat * matches)
+
+NOTE: `T=a b; cat "$T"` is NOT a bare assignment: the parser sees call `b`
+with prefix assignment T=a. Bare assignments are CallExpr nodes with zero Args
+and are skipped entirely in parse.go parseScript.
+
+Code references:
+- parse.go parseScript: `case *syntax.CallExpr: if len(node.Args) == 0 { return true }`
+  drops standalone `T=value` statements.
+- parse.go wordValue: any *syntax.ParameterExp part makes the word non-static,
+  so `$T` tokens keep their literal printed form ("$T") and never resolve.
+- match.go scanCalls.classify: deny rules, awk sandbox, code runners, dynamic
+  command, allowlist match (with withAssigns), forbidden tokens — all run on
+  the literal tokens; nothing knows about variables.
+- match.go Decide precedence: deny -> awk -> wrapper -> forcedAsk (dynamic/eval)
+  -> unmatched (ask in chains, silent for a single call) -> writes -> forbidden
+  -> allow.
+- redirect.go CheckWrites: non-static targets are never Allowed.
+
+ADDENDUM (round-3 review, one-plain-assignment model). Measured with the
+researcher's real config, default mode, `go run . --split` / `--decide`:
+
+- T=-o; sort "$T" f | cat            -> allow   (pipeline-segment use opaque)
+- T=/etc/shadow; (cat "$T")          -> allow   (subshell-body use opaque)
+- T=/etc/shadow; ls $(cat "$T")      -> allow   (substitution use opaque)
+- T=x; declare -n R=T; R=-o; sort "$T" f
+                                     -> ask, "not in the allowlist: declare -n R=T"
+                                      (the aliasing itself is invisible)
+- for f in -o; do :; done; sort "$f" x
+                                     -> allow   (f survives the loop, opaque)
+- printf -v U %s -o; sort "$U" x     -> ask, "not in the allowlist: printf -v ..."
+                                      (only because printf is unlisted)
+- T=-o; bash -c 'T=x'; sort "$T" f   -> allow   (inner assignment invisible)
+- while read -r f; do cat "$f"; done <<< -o
+                                     -> allow   (here-string smuggle, opaque)
+- T=/etc/shadow; if [[ "$T" == /etc/shadow ]]; then cat "$T"; fi
+                                     -> allow   ([[ ]] is not a CallExpr; body opaque)
+- T=/etc/shadow; case "$T" in /etc/shadow) cat "$T";; esac
+                                     -> allow   (case body opaque)
+- cd /tmp && T=x && cat "$T"         -> allow   (conditional chain assignment)
+- T=; cat $T                         -> allow   (empty unquoted expansion vanishes)
+- T=a; T=b; cat "$T"                 -> allow   (rebinding dropped)
+- declare U=-o / export U=-o / read U <<< -o; sort "$U" x
+                                     -> ask, unmatched writer call only
+- export U; cat "$U"                 -> allow   (export without value, ambient)
+- printf "%s\n" a | while read -r f; do cat "$f"; done
+                                     -> allow   (pipe source; printf unlisted here)
+
+Parse checks: every shape above parses with the current parser ([[ ]], case,
+for, while-read, here-strings, declare -n, T=(...), T+=... all fine).
