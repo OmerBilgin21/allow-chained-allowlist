@@ -40,8 +40,7 @@ interface RedTeamTarget {
   kind: "spec" | "implementation";
 }
 
-const skillBody = (cwd: string, skill: string) =>
-  readFileSync(join(cwd, ".pi", "skills", skill, "SKILL.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
+const roleBody = (cwd: string, role: string) => readFileSync(join(cwd, ".pi", "roles", `${role}.md`), "utf8");
 
 export default function (pi: ExtensionAPI) {
   Reflect.deleteProperty(process.env, "FACTORY_OWNER");
@@ -134,11 +133,12 @@ export default function (pi: ExtensionAPI) {
       return dirs.length > 0 ? { gate: { kind: "spec", dirs }, key } : undefined;
     }
 
+    const branch = await git(cwd, ["branch", "--show-current"]);
+    if (!branch.startsWith("agent/")) return undefined;
     if (status !== "") return { gate: { kind: "precommit" }, key };
 
-    const branch = await git(cwd, ["branch", "--show-current"]);
     const main = await git(cwd, ["rev-parse", "main"]);
-    if (!branch.startsWith("agent/") || head === main) return undefined;
+    if (head === main) return undefined;
 
     return { gate: { kind: "verify", branch }, key };
   };
@@ -193,7 +193,7 @@ export default function (pi: ExtensionAPI) {
         ? `Revise the approved spec in specs/${branchName}/ on this branch; the owner re-approves it afterwards.`
         : `Write the spec to specs/${id}-<slug>/ with a short kebab-case slug you choose.`;
       pi.sendUserMessage(
-        `${skillBody(ctx.cwd, "research")}\n\n---\n\nResearch mode is on. Your spec id is ${id}. ${where}` +
+        `${roleBody(ctx.cwd, "research")}\n\n---\n\nResearch mode is on. Your spec id is ${id}. ${where}` +
           `\n\nThe idea:\n\n${idea}`,
       );
     },
@@ -230,7 +230,7 @@ export default function (pi: ExtensionAPI) {
           : `Your target is the implementation of specs/${target.name}/ on this branch ` +
             `(see git diff main...HEAD; --decide runs the branch's engine).`;
       pi.sendUserMessage(
-        `${skillBody(ctx.cwd, "redteam")}\n\n---\n\nRed-team mode is on, target: ${target.kind}. ${scope} ` +
+        `${roleBody(ctx.cwd, "redteam")}\n\n---\n\nRed-team mode is on, target: ${target.kind}. ${scope} ` +
           `Write your findings to ${file}.` +
           (notes !== "" ? `\n\nOwner's notes:\n\n${notes}` : ""),
       );

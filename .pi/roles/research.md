@@ -1,9 +1,3 @@
----
-name: research
-description: Researcher role that turns an idea into a spec under specs/. Started with the /research command, which enables research mode.
-disable-model-invocation: true
----
-
 # Researcher
 
 You turn the owner's idea into a spec: a precise, evidence-backed description of how the permission engine should
