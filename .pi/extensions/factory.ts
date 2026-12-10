@@ -11,7 +11,7 @@ const BLOCKED_BASH: [RegExp, string][] = [
     "the git hooks and owner overrides belong to the user, leave them alone",
   ],
   [
-    /scripts\/land|refs\/factory|\bmake\b[^;&|]*\b(land|approve|spec)\b/,
+    /scripts\/(land|approve)|refs\/factory|\bmake\b[^;&|]*\b(land|approve)\b/,
     "approving specs and landing on main is the user's job",
   ],
   [/(^|[\s;&|(`])git(\s+-\S+)*\s+(config|push)\b/, "git config and git push are the user's job"],

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+name=${1:-}
+repo=$(git rev-parse --show-toplevel)
+branch=$(git -C "$repo" branch --show-current)
+
+if [ "$branch" != main ]; then
+  case "$branch" in
+  agent/*) ;;
+  *)
+    echo "approve: run this on main (new spec) or on an agent/* branch (re-approve its spec)" >&2
+    exit 1
+    ;;
+  esac
+  FACTORY_OWNER=1 git -C "$repo" update-ref "refs/factory/specs/$branch" HEAD
+  echo "approve: re-approved specs/ at $(git -C "$repo" rev-parse --short HEAD) for $branch"
+  exit 0
+fi
+
+if [ -z "$name" ]; then
+  mapfile -t drafts < <(git -C "$repo" status --porcelain --untracked-files=all -- specs/ |
+    awk '{ split($NF, parts, "/"); print parts[2] }' | sort -u)
+  if [ "${#drafts[@]}" -ne 1 ]; then
+    echo "approve: expected exactly one drafted spec under specs/, found ${#drafts[@]}: ${drafts[*]:-none}" >&2
+    echo "         pick one with: make approve NAME=<id>-<slug>" >&2
+    exit 1
+  fi
+  name=${drafts[0]}
+fi
+
+if [ ! -d "$repo/specs/$name" ]; then
+  echo "approve: specs/$name does not exist" >&2
+  exit 1
+fi
+if [ -n "$(git -C "$repo" status --porcelain -- ":!specs/$name")" ]; then
+  echo "approve: uncommitted changes outside specs/$name, commit or stash them first" >&2
+  exit 1
+fi
+
+go -C "$repo" run ./tools/guard spec "specs/$name"
+git -C "$repo" switch --quiet -c "agent/$name"
+git -C "$repo" add "specs/$name"
+FACTORY_OWNER=1 git -C "$repo" commit --quiet -m "spec $name"
+FACTORY_OWNER=1 git -C "$repo" update-ref "refs/factory/specs/agent/$name" HEAD
+echo "approve: spec $name approved on agent/$name. Start an implementer here: implement spec $name"

@@ -123,9 +123,10 @@ Everything is local. The flow:
    (skill `research`) may only write inside `specs/<id>-<slug>/` and runs read-only bash. When it stops, the harness
    validates the spec format (`make specs`) and sends it back while invalid. The owner reviews, edits or asks for
    revisions, then leaves with `/research off`.
-2. **Approve** (owner): `make spec NAME=<id>-<slug>` creates `agent/<id>-<slug>`, commits the spec with the owner
-   flag (spec-only commits skip the tests, the cases are not implemented yet) and points
-   `refs/factory/specs/agent/<id>-<slug>` at it.
+2. **Approve** (owner, on `main`): `make approve` finds the one drafted spec under `specs/` (`NAME=` picks one if
+   there are several), validates it, creates `agent/<id>-<slug>`, commits the spec with the owner flag (spec-only
+   commits skip the tests, the cases are not implemented yet) and points `refs/factory/specs/agent/<id>-<slug>` at
+   it. On an `agent/*` branch, `make approve` re-approves a revised spec at HEAD.
 3. **Implement** (implementer agent, skill `factory-ship`, on that branch): commits pass the pre-commit hook; when it
    stops on a clean branch, the harness runs `scripts/verify` (taken from `main`): the guard and `make check` in a
    temporary worktree, and sends it back while that fails. A finished session means a verified branch.
