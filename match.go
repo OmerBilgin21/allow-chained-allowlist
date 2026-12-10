@@ -304,8 +304,20 @@ func Decide(command string, cwd string, home string, set RuleSet, mode string) D
 		return Decision{Verdict: VerdictDeny, Reason: AwkSandboxReason(scan.awkCalls)}
 	}
 
+	if reason, ok := firstIssue(parsed.Issues, tierDenyForm); ok {
+		return Decision{Verdict: VerdictDeny, Reason: reason}
+	}
+
+	if reason, ok := firstIssue(parsed.Issues, tierAmbient); ok {
+		return Decision{Verdict: VerdictDeny, Reason: reason}
+	}
+
 	if scan.forcedAsk != "" {
 		return Decision{Verdict: VerdictAsk, Reason: scan.forcedAsk}
+	}
+
+	if reason, ok := firstIssue(parsed.Issues, tierAsk); ok {
+		return Decision{Verdict: VerdictAsk, Reason: reason}
 	}
 
 	if scan.unmatched != "" {
