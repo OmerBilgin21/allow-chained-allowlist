@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
@@ -27,6 +27,7 @@ const RESEARCH_WRITES: RegExp[] = [
 ];
 const PROTECTED_WRITE = /(^|\/)(\.pi\/|\.git\/|scripts\/|tools\/guard\/|lint\/|Makefile$|\.golangci\.yml$)/;
 const RESEARCH_ENTRY = "factory-research";
+const REDTEAM_DIR = join(".factory", "redteam");
 const MAX_GATE_RETRIES = 5;
 const GATE_TIMEOUT = 30 * 60 * 1000;
 
@@ -34,6 +35,13 @@ const tail = (text: string, lines = 60) => text.trimEnd().split("\n").slice(-lin
 const unquoted = (command: string) => command.replace(/'[^']*'|"(\\.|[^"\\])*"/g, "''");
 
 type Gate = { kind: "precommit" } | { kind: "verify"; branch: string } | { kind: "spec"; dirs: string[] };
+interface RedTeamTarget {
+  name: string;
+  kind: "spec" | "implementation";
+}
+
+const skillBody = (cwd: string, skill: string) =>
+  readFileSync(join(cwd, ".pi", "skills", skill, "SKILL.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
 
 export default function (pi: ExtensionAPI) {
   Reflect.deleteProperty(process.env, "FACTORY_OWNER");
@@ -41,6 +49,7 @@ export default function (pi: ExtensionAPI) {
   let gateRetries = 0;
   let lastGreenState = "";
   let researchId: string | undefined;
+  let redteamFile: string | undefined;
 
   const run = async (cwd: string, command: string, args: string[], signal?: AbortSignal) => {
     const result = await pi.exec(command, args, { cwd, timeout: GATE_TIMEOUT, ...(signal ? { signal } : {}) });
@@ -63,17 +72,62 @@ export default function (pi: ExtensionAPI) {
     return String(Math.max(-1, ...ids.filter((id) => !Number.isNaN(id))) + 1).padStart(3, "0");
   };
 
-  const setResearch = (id: string | undefined, ctx: ExtensionContext) => {
-    researchId = id;
-    pi.appendEntry(RESEARCH_ENTRY, { id: id ?? null });
-    if (ctx.hasUI) ctx.ui.setStatus("research", id ? `research: spec ${id}` : undefined);
+  const showRole = (ctx: ExtensionContext) => {
+    if (!ctx.hasUI) return;
+    ctx.ui.setStatus("research", researchId ? `research: spec ${researchId}` : undefined);
+    ctx.ui.setStatus("redteam", redteamFile ? `red team: ${redteamFile}` : undefined);
+  };
+
+  const setRole = (role: { research?: string; redteam?: string }, ctx: ExtensionContext) => {
+    researchId = role.research;
+    redteamFile = role.redteam;
+    pi.appendEntry(RESEARCH_ENTRY, { id: researchId ?? null, redteam: redteamFile ?? null });
+    showRole(ctx);
+  };
+
+  const branchSpecName = async (cwd: string) => {
+    const branch = await git(cwd, ["branch", "--show-current"]);
+    return branch.startsWith("agent/") ? branch.slice("agent/".length) : undefined;
+  };
+
+  const draftedSpecs = async (cwd: string) => {
+    const status = await git(cwd, ["status", "--porcelain", "--untracked-files=all", "--", "specs/"]);
+    const names = status
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => line.slice(3).split("/")[1] ?? "");
+    return [...new Set(names)].filter((name) => name !== "");
+  };
+
+  const redteamTarget = async (cwd: string, requested: string): Promise<RedTeamTarget | string> => {
+    const branchName = await branchSpecName(cwd);
+    if (branchName !== undefined) {
+      if (!existsSync(join(cwd, "specs", branchName))) return `specs/${branchName} does not exist on this branch`;
+      const head = await git(cwd, ["rev-parse", "HEAD"]);
+      const approved = await run(cwd, "git", [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/factory/specs/agent/${branchName}`,
+      ]);
+      const kind = approved.ok && approved.output.trim() === head ? "spec" : "implementation";
+      return { name: branchName, kind };
+    }
+
+    const drafts = await draftedSpecs(cwd);
+    const name = requested !== "" ? requested : drafts.length === 1 ? drafts[0] : undefined;
+    if (name === undefined) {
+      return `expected exactly one drafted spec under specs/, found ${drafts.join(", ") || "none"}: use /redteam <id>-<slug>`;
+    }
+    if (!existsSync(join(cwd, "specs", name))) return `specs/${name} does not exist`;
+    return { name, kind: "spec" };
   };
 
   const pendingGate = async (cwd: string): Promise<{ gate: Gate; key: string } | undefined> => {
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const status = await git(cwd, ["status", "--porcelain"]);
     const key = `${head}\n${status}`;
-    if (key === lastGreenState) return undefined;
+    if (key === lastGreenState || redteamFile !== undefined) return undefined;
 
     if (researchId !== undefined) {
       const dirs = specDirs(cwd, researchId);
@@ -108,38 +162,78 @@ export default function (pi: ExtensionAPI) {
     const saved = ctx.sessionManager
       .getBranch()
       .filter((entry) => entry.type === "custom" && entry.customType === RESEARCH_ENTRY)
-      .map((entry) => (entry.type === "custom" ? (entry.data as { id?: unknown } | undefined)?.id : undefined))
+      .map((entry) =>
+        entry.type === "custom" ? (entry.data as { id?: unknown; redteam?: unknown } | undefined) : undefined,
+      )
       .at(-1);
-    researchId = typeof saved === "string" ? saved : undefined;
-    if (ctx.hasUI) ctx.ui.setStatus("research", researchId ? `research: spec ${researchId}` : undefined);
+    researchId = typeof saved?.id === "string" ? saved.id : undefined;
+    redteamFile = typeof saved?.redteam === "string" ? saved.redteam : undefined;
+    showRole(ctx);
   });
 
   pi.registerCommand("research", {
     description: "Research an idea into a spec under specs/: /research <idea>, or /research off",
-    handler: (args, ctx) => {
+    handler: async (args, ctx) => {
       const idea = args.trim();
       if (idea === "off") {
-        setResearch(undefined, ctx);
+        setRole({}, ctx);
         ctx.ui.notify("Research mode off", "info");
-        return Promise.resolve();
+        return;
       }
       if (idea === "") {
         ctx.ui.notify(researchId ? `Researching spec ${researchId}` : "Usage: /research <idea>", "info");
-        return Promise.resolve();
+        return;
       }
 
-      const id = researchId ?? nextSpecId(ctx.cwd);
-      setResearch(id, ctx);
+      const branchName = await branchSpecName(ctx.cwd);
+      const id = researchId ?? branchName?.slice(0, 3) ?? nextSpecId(ctx.cwd);
+      setRole({ research: id }, ctx);
 
-      const skill = readFileSync(join(ctx.cwd, ".pi", "skills", "research", "SKILL.md"), "utf8").replace(
-        /^---\n[\s\S]*?\n---\n/,
-        "",
-      );
+      const where = branchName
+        ? `Revise the approved spec in specs/${branchName}/ on this branch; the owner re-approves it afterwards.`
+        : `Write the spec to specs/${id}-<slug>/ with a short kebab-case slug you choose.`;
       pi.sendUserMessage(
-        `${skill}\n\n---\n\nResearch mode is on. Your spec id is ${id}: write the spec to ` +
-          `specs/${id}-<slug>/ with a short kebab-case slug you choose.\n\nThe idea:\n\n${idea}`,
+        `${skillBody(ctx.cwd, "research")}\n\n---\n\nResearch mode is on. Your spec id is ${id}. ${where}` +
+          `\n\nThe idea:\n\n${idea}`,
       );
-      return Promise.resolve();
+    },
+  });
+
+  pi.registerCommand("redteam", {
+    description:
+      "Attack the drafted spec, or the spec and its implementation on an agent/* branch: " +
+      "/redteam [<id>-<slug>] [notes], /redteam off",
+    handler: async (args, ctx) => {
+      const input = args.trim();
+      if (input === "off") {
+        setRole({}, ctx);
+        ctx.ui.notify("Red-team mode off", "info");
+        return;
+      }
+
+      const [first = "", ...rest] = input.split(/\s+/);
+      const named = /^\d{3}-[a-z0-9-]+$/.test(first);
+      const notes = (named ? rest.join(" ") : input).trim();
+      const target = await redteamTarget(ctx.cwd, named ? first : "");
+      if (typeof target === "string") {
+        ctx.ui.notify(`redteam: ${target}`, "error");
+        return;
+      }
+
+      mkdirSync(join(ctx.cwd, REDTEAM_DIR), { recursive: true });
+      const file = join(REDTEAM_DIR, `${target.name}-${target.kind}.md`);
+      setRole({ redteam: file }, ctx);
+
+      const scope =
+        target.kind === "spec"
+          ? `Your target is the spec in specs/${target.name}/ (not implemented yet; --decide runs today's engine).`
+          : `Your target is the implementation of specs/${target.name}/ on this branch ` +
+            `(see git diff main...HEAD; --decide runs the branch's engine).`;
+      pi.sendUserMessage(
+        `${skillBody(ctx.cwd, "redteam")}\n\n---\n\nRed-team mode is on, target: ${target.kind}. ${scope} ` +
+          `Write your findings to ${file}.` +
+          (notes !== "" ? `\n\nOwner's notes:\n\n${notes}` : ""),
+      );
     },
   });
 
@@ -148,18 +242,27 @@ export default function (pi: ExtensionAPI) {
       for (const [pattern, reason] of BLOCKED_BASH) {
         if (pattern.test(event.input.command)) return { block: true, reason: `Blocked: ${reason}.` };
       }
-      if (researchId !== undefined && RESEARCH_WRITES.some((pattern) => pattern.test(unquoted(event.input.command)))) {
+      const readOnly = researchId !== undefined || redteamFile !== undefined;
+      if (readOnly && RESEARCH_WRITES.some((pattern) => pattern.test(unquoted(event.input.command)))) {
+        const own = researchId !== undefined ? "spec files" : "your findings file";
         return {
           block: true,
           reason:
-            "Blocked: research mode is read-only outside your spec directory. Read, run --help/man, " +
-            "and check verdicts with go run . --decide; write spec files with the write tool.",
+            `Blocked: this mode is read-only except for ${own}. Read, run --help/man, ` +
+            `and check verdicts with go run . --decide; write ${own} with the write tool.`,
         };
       }
     }
 
     if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {
       const path = event.input.path;
+      if (redteamFile !== undefined) {
+        const target = relative(ctx.cwd, isAbsolute(path) ? path : resolve(ctx.cwd, path));
+        if (target !== redteamFile) {
+          return { block: true, reason: `Blocked: red-team mode only writes ${redteamFile}.` };
+        }
+        return undefined;
+      }
       if (researchId !== undefined) {
         const target = relative(ctx.cwd, isAbsolute(path) ? path : resolve(ctx.cwd, path));
         if (!new RegExp(`^specs/${researchId}-[a-z0-9][a-z0-9-]*/`).test(target)) {

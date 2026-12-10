@@ -123,6 +123,10 @@ Everything is local. The flow:
    (skill `research`) may only write inside `specs/<id>-<slug>/` and runs read-only bash. When it stops, the harness
    validates the spec format (`make specs`) and sends it back while invalid. The owner reviews, edits or asks for
    revisions, then leaves with `/research off`.
+   **Spec review** (owner, optional, manual): in a fresh pi session, ideally on a different model, `/redteam [notes]`
+   starts red-team mode (skill `redteam`) against the drafted spec. The reviewer is read-only except for its findings
+   file `.factory/redteam/<id>-<slug>-spec.md` (gitignored), where every finding is proven with `--decide` and comes
+   with a case row. The owner hands the file to the researcher (`/research address .factory/redteam/…`).
 2. **Approve** (owner, on `main`): `make approve` finds the one drafted spec under `specs/` (`NAME=` picks one if
    there are several), validates it, creates `agent/<id>-<slug>`, commits the spec with the owner flag (spec-only
    commits skip the tests, the cases are not implemented yet) and points `refs/factory/specs/agent/<id>-<slug>` at
@@ -130,6 +134,10 @@ Everything is local. The flow:
 3. **Implement** (implementer agent, skill `factory-ship`, on that branch): commits pass the pre-commit hook; when it
    stops on a clean branch, the harness runs `scripts/verify` (taken from `main`): the guard and `make check` in a
    temporary worktree, and sends it back while that fails. A finished session means a verified branch.
+   **Implementation review** (owner, optional, manual): on the branch, in a fresh pi session, `/redteam` attacks the
+   spec and the implementation (`.factory/redteam/<id>-<slug>-implementation.md`). Findings marked `implementation`
+   go to the implementer; findings marked `spec` go to `/research …` on the branch (it revises the branch's spec),
+   followed by `make approve` there and the implementer again.
 4. **Land** (owner, on `main`): `make land BRANCH=...` runs no checks. It fast-forwards `main` (a branch verified
    against an older `main` must be rebased and is then verified again), then deletes the branch and its approval ref.
 
@@ -151,7 +159,7 @@ so changing them on a branch never changes what judges it.
 - **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
   `testdata/fuzz/` may only be added.
 - **Never commit** `.claude/` directories, or `.pi/` directories below the root. The root `.pi/` is the pi factory
-  harness (`.pi/extensions/factory.ts`, skills `factory-ship` and `research`), loaded automatically by pi in this
+  harness (`.pi/extensions/factory.ts`, skills `factory-ship`, `research` and `redteam`), loaded automatically by pi in this
   repo. It blocks hook bypasses (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`, `OVERRIDE`), `make
   spec/approve/land`, `git config`, `git push`, `gh` and edits to the harness files. It sends the agent back to work
   while uncommitted changes fail `make precommit` or the committed branch fails verification.

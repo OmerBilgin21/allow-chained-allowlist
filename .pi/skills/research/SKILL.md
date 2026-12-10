@@ -32,7 +32,26 @@ built wrong.
 4. Think like an attacker: chains, `bash -c`, abbreviations (`--outp`), attached and grouped short flags (`-o/x`,
    `-uo x`), `--flag=value`, absolute paths to the binary, redirects, plan mode. Every bypass you can think of
    becomes a case.
-5. Write the spec files, then stop. The harness validates the format and sends you back if it is wrong. The owner
+5. Think in runtime, not in text order. The engine reads a command as text, the shell executes it. Whenever the
+   spec reasons about shell state (variables, the working directory, functions, aliases, options, the environment),
+   go through this checklist and write at least one case per item that applies:
+   - Conditional execution: the right side of `&&` / `||`, `if`/`elif`/`else`, `case` arms, `while`/`until`/`for`
+     bodies (zero or many iterations). Text after a statement does not mean it ran.
+   - Scope: subshells `( … )`, every pipeline element, background `&`, `$( … )`, `<( … )`, `bash -c`, function
+     bodies (defined is not called, called is not defined). State changed there may not reach the rest of the chain.
+   - Every other writer of the same state: for variables `read`, `mapfile`, `printf -v`, `export`/`declare`/
+     `local`/`readonly`/`typeset`, `for` loop variables, `getopts`, `let`/`(( ))`, `+=`, arrays and `T[i]=`,
+     `${T:=x}`, `unset`; for the directory `cd`, `pushd`/`popd`, `cd -`, `CDPATH`.
+   - Expansion: empty values (an unquoted empty expansion removes the word), `IFS` changes, word splitting and
+     globbing of unquoted expansions, operator forms (`${T#x}`, `${!T}`, `${T:-x}`), tilde in assignments.
+   - Variables that change what other commands do: `PATH`, `IFS`, `LD_*`, `BASH_ENV`, `ENV`, `PAGER`, `EDITOR`,
+     `GIT_*` and the like.
+
+   Then, for every verdict your spec turns into **allow** (from ask, deny or silent), write the cheapest command
+   that receives that allow but makes the shell run something that would be denied or asked about on its own. If
+   you find one, the behaviour is wrong: fix the rule, and add that command as a case. Prefer rules that are
+   unknown-by-default (anything not proven safe asks) over rules that list known-bad shapes.
+6. Write the spec files, then stop. The harness validates the format and sends you back if it is wrong. The owner
    reviews and may ask for revisions in this session.
 
 ## Spec format
