@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 )
 
@@ -199,13 +201,11 @@ func (a *analyser) finalize() []Issue {
 
 	sort.SliceStable(issues, func(i, j int) bool {
 		left, right := issues[i], issues[j]
-		if left.Tier != right.Tier {
-			return left.Tier < right.Tier
-		}
-		if left.Priority != right.Priority {
-			return left.Priority < right.Priority
-		}
-		return left.Seq < right.Seq
+		return cmp.Or(
+			cmp.Compare(left.Tier, right.Tier),
+			cmp.Compare(left.Priority, right.Priority),
+			cmp.Compare(left.Seq, right.Seq),
+		) < 0
 	})
 
 	return issues
@@ -218,25 +218,23 @@ func sortedNames(names map[string]*varInfo) []string {
 	}
 
 	sort.Slice(list, func(i, j int) bool {
-		return firstSeq(names[list[i]]) < firstSeq(names[list[j]])
+		return cmp.Compare(firstSeq(names[list[i]]), firstSeq(names[list[j]])) < 0
 	})
 
 	return list
 }
 
 func firstSeq(info *varInfo) int {
-	seq := 0
+	seqs := []int{}
+
 	for _, write := range info.Writes {
-		if seq == 0 || write.Seq < seq {
-			seq = write.Seq
-		}
+		seqs = append(seqs, write.Seq)
 	}
 	for _, use := range info.Uses {
-		if seq == 0 || use.Seq < seq {
-			seq = use.Seq
-		}
+		seqs = append(seqs, use.Seq)
 	}
-	return seq
+
+	return slices.Min(seqs)
 }
 
 func derivedIssues(name string, info *varInfo) []Issue {

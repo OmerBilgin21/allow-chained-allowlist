@@ -806,9 +806,7 @@ func (a *analyser) expandParam(part *syntax.ParamExp, quoted bool, state *wordSt
 
 	if a.activeLoop(name) {
 		state.static = false
-		if state.role == roleAssign {
-			state.unknown = true
-		}
+		state.unknown = true
 		return
 	}
 
@@ -881,18 +879,21 @@ func (a *analyser) argParamIssue(
 			state.amb.WriteString(value)
 			return
 		}
+		state.static = false
 		state.pending = append(state.pending, pendingIssue{
 			Seq: a.seq, Tier: tierDenyForm, Priority: prioNotQuoted,
 			Head:      "the expansion of " + name + " is not quoted and may split or glob on any IFS: ",
 			WordToken: state.display, Fix: src, FixMode: fixQuote,
 		})
 	case classAmbient:
+		state.static = false
 		state.pending = append(state.pending, pendingIssue{
 			Seq: a.seq, Tier: tierAmbient,
 			Head:      name + " is built from environment variables the engine cannot see, so reference them directly: ",
 			WordToken: state.display, Fix: src, FixMode: fixAmb, AmbText: amb,
 		})
 	default:
+		state.static = false
 		state.pending = append(state.pending, pendingIssue{
 			Seq:       a.seq,
 			Tier:      tierAsk,
