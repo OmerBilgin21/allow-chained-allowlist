@@ -1,8 +1,18 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 const BLOCKED_BASH: [RegExp, string][] = [
   [/--no-verify|\bcommit\b[^;&|]*\s-[a-zA-Z]*n\b/, "commits must go through the pre-commit gate, do not skip it"],
@@ -27,7 +37,11 @@ const RESEARCH_WRITES: RegExp[] = [
 ];
 const PROTECTED_WRITE = /(^|\/)(\.pi\/|\.git\/|scripts\/|tools\/guard\/|lint\/|Makefile$|\.golangci\.yml$)/;
 const RESEARCH_ENTRY = "factory-research";
+const REVIEW_ENTRY = "factory-review";
 const REDTEAM_DIR = join(".factory", "redteam");
+const CONFIG_FILE = join(".pi", "factory.json");
+const LEFTOVERS_FILE = "open_questions_or_items.md";
+const REVIEWER_CHILD = process.env["FACTORY_ROLE"] === "reviewer";
 const MAX_GATE_RETRIES = 5;
 const GATE_TIMEOUT = 30 * 60 * 1000;
 
@@ -39,8 +53,58 @@ interface RedTeamTarget {
   name: string;
   kind: "spec" | "implementation";
 }
+interface FactoryConfig {
+  implementerModel: string | undefined;
+  reviewerModel: string | undefined;
+  maxReviewRounds: number;
+}
+interface SavedState {
+  id?: unknown;
+  redteam?: unknown;
+  rounds?: unknown;
+  hash?: unknown;
+}
+interface RawConfig {
+  implementerModel?: unknown;
+  reviewerModel?: unknown;
+  maxReviewRounds?: unknown;
+}
 
 const roleBody = (cwd: string, role: string) => readFileSync(join(cwd, ".pi", "roles", `${role}.md`), "utf8");
+
+const loadConfig = (cwd: string): FactoryConfig => {
+  const path = join(cwd, CONFIG_FILE);
+  const raw: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  const value = (typeof raw === "object" && raw !== null ? raw : {}) as RawConfig;
+  const text = (entry: unknown) => (typeof entry === "string" && entry !== "" ? entry : undefined);
+  const rounds = value.maxReviewRounds;
+  return {
+    implementerModel: text(value.implementerModel),
+    reviewerModel: text(value.reviewerModel),
+    maxReviewRounds: typeof rounds === "number" && rounds >= 0 ? Math.floor(rounds) : 3,
+  };
+};
+
+const specHash = (cwd: string, dirs: string[]) => {
+  const hash = createHash("sha256");
+  for (const dir of dirs) {
+    for (const file of readdirSync(join(cwd, dir), { recursive: true, encoding: "utf8" }).sort()) {
+      const path = join(cwd, dir, file);
+      if (statSync(path).isFile()) hash.update(`${dir}/${file}\0`).update(readFileSync(path)).update("\0");
+    }
+  }
+  return hash.digest("hex");
+};
+
+const countFindings = (report: string) => {
+  let section = "";
+  let count = 0;
+  for (const line of report.split("\n")) {
+    if (line.startsWith("## ")) section = line.slice(3).trim().toLowerCase();
+    else if (line.startsWith("### ") && (section === "findings" || section === "false positives")) count++;
+  }
+  return count;
+};
 
 export default function (pi: ExtensionAPI) {
   Reflect.deleteProperty(process.env, "FACTORY_OWNER");
@@ -49,10 +113,12 @@ export default function (pi: ExtensionAPI) {
   let lastGreenState = "";
   let researchId: string | undefined;
   let redteamFile: string | undefined;
+  let reviewRounds = 0;
+  let lastReviewedHash = "";
 
   const run = async (cwd: string, command: string, args: string[], signal?: AbortSignal) => {
     const result = await pi.exec(command, args, { cwd, timeout: GATE_TIMEOUT, ...(signal ? { signal } : {}) });
-    return { ok: result.code === 0, output: `${result.stdout}\n${result.stderr}` };
+    return { ok: result.code === 0, stdout: result.stdout, output: `${result.stdout}\n${result.stderr}` };
   };
 
   const git = async (cwd: string, args: string[]) => (await run(cwd, "git", args)).output.trim();
@@ -71,6 +137,28 @@ export default function (pi: ExtensionAPI) {
     return String(Math.max(-1, ...ids.filter((id) => !Number.isNaN(id))) + 1).padStart(3, "0");
   };
 
+  const config = (ctx: ExtensionContext): FactoryConfig | undefined => {
+    try {
+      return loadConfig(ctx.cwd);
+    } catch (error) {
+      ctx.ui.notify(`factory: ${CONFIG_FILE} is not valid JSON: ${String(error)}`, "error");
+      return undefined;
+    }
+  };
+
+  const useModel = async (ctx: ExtensionContext, name: string | undefined, role: string) => {
+    if (name === undefined) return;
+    const model = ctx.modelRegistry
+      .getAvailable()
+      .find((candidate) => candidate.id === name || `${candidate.provider}/${candidate.id}` === name);
+    if (model === undefined) {
+      ctx.ui.notify(`factory: the ${role} model ${name} from ${CONFIG_FILE} is not available`, "error");
+      return;
+    }
+    if (ctx.model?.id === model.id && ctx.model.provider === model.provider) return;
+    if (await pi.setModel(model)) ctx.ui.notify(`factory: switched to the ${role} model ${name}`, "info");
+  };
+
   const showRole = (ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
     ctx.ui.setStatus("research", researchId ? `research: spec ${researchId}` : undefined);
@@ -82,6 +170,12 @@ export default function (pi: ExtensionAPI) {
     redteamFile = role.redteam;
     pi.appendEntry(RESEARCH_ENTRY, { id: researchId ?? null, redteam: redteamFile ?? null });
     showRole(ctx);
+  };
+
+  const setReview = (rounds: number, hash: string) => {
+    reviewRounds = rounds;
+    lastReviewedHash = hash;
+    pi.appendEntry(REVIEW_ENTRY, { rounds, hash });
   };
 
   const branchSpecName = async (cwd: string) => {
@@ -123,15 +217,18 @@ export default function (pi: ExtensionAPI) {
   };
 
   const pendingGate = async (cwd: string): Promise<{ gate: Gate; key: string } | undefined> => {
+    if (REVIEWER_CHILD || redteamFile !== undefined) return undefined;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
-    const status = await git(cwd, ["status", "--porcelain"]);
-    const key = `${head}\n${status}`;
-    if (key === lastGreenState || redteamFile !== undefined) return undefined;
 
     if (researchId !== undefined) {
       const dirs = specDirs(cwd, researchId);
-      return dirs.length > 0 ? { gate: { kind: "spec", dirs }, key } : undefined;
+      const key = `${head}\n${specHash(cwd, dirs)}`;
+      return dirs.length > 0 && key !== lastGreenState ? { gate: { kind: "spec", dirs }, key } : undefined;
     }
+
+    const status = await git(cwd, ["status", "--porcelain"]);
+    const key = `${head}\n${status}`;
+    if (key === lastGreenState) return undefined;
 
     const branch = await git(cwd, ["branch", "--show-current"]);
     if (!branch.startsWith("agent/")) return undefined;
@@ -158,17 +255,123 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  pi.on("session_start", (_event, ctx) => {
-    const saved = ctx.sessionManager
-      .getBranch()
-      .filter((entry) => entry.type === "custom" && entry.customType === RESEARCH_ENTRY)
-      .map((entry) =>
-        entry.type === "custom" ? (entry.data as { id?: unknown; redteam?: unknown } | undefined) : undefined,
-      )
-      .at(-1);
-    researchId = typeof saved?.id === "string" ? saved.id : undefined;
-    redteamFile = typeof saved?.redteam === "string" ? saved.redteam : undefined;
+  const message = (content: string) => ({
+    type: "custom_message" as const,
+    customType: "factory-gate",
+    content,
+    display: true,
+  });
+
+  const reviewSpec = async (ctx: ExtensionContext): Promise<{ content: string; continue: boolean } | undefined> => {
+    if (researchId === undefined) return undefined;
+    const dirs = specDirs(ctx.cwd, researchId);
+    const dir = dirs[0];
+    if (dirs.length !== 1 || dir === undefined) return undefined;
+    const hash = specHash(ctx.cwd, dirs);
+    if (hash === lastReviewedHash) return undefined;
+
+    const settings = config(ctx);
+    if (settings === undefined) return undefined;
+    const max = settings.maxReviewRounds;
+    const model = settings.reviewerModel;
+    if (model === undefined) {
+      setReview(reviewRounds, hash);
+      return { content: `Automatic review is off: set reviewerModel in ${CONFIG_FILE}.`, continue: false };
+    }
+    if (reviewRounds >= max) {
+      setReview(reviewRounds, hash);
+      const leftovers = existsSync(join(ctx.cwd, dir, LEFTOVERS_FILE)) ? ` Leftovers: ${dir}/${LEFTOVERS_FILE}.` : "";
+      return {
+        content: `Review limit reached (${String(max)} rounds). The spec is yours to review now.${leftovers}`,
+        continue: false,
+      };
+    }
+
+    const round = reviewRounds + 1;
+    const name = basename(dir);
+    const file = join(REDTEAM_DIR, `${name}-spec-round${String(round)}.md`);
+    const earlier = round > 1 ? ` Earlier rounds are in ${REDTEAM_DIR}/${name}-spec-round*.md.` : "";
+    const prompt =
+      `${roleBody(ctx.cwd, "redteam")}\n\n---\n\n` +
+      `Automatic review round ${String(round)} of at most ${String(max)}. That is a hard limit: after the last ` +
+      `round, unresolved findings go to the owner. Target: the spec in ${dir}/ (not implemented yet; --decide ` +
+      `runs today's engine).${earlier} Findings the researcher rejected are explained in the spec's Risks ` +
+      `section; repeat one only if that explanation is wrong. You cannot write files: reply with the complete ` +
+      `findings file content in the format above and nothing else.`;
+
+    if (ctx.hasUI) ctx.ui.setStatus("factory", `factory: review round ${String(round)}/${String(max)} on ${model}…`);
+    const result = await run(
+      ctx.cwd,
+      "env",
+      [
+        "FACTORY_ROLE=reviewer",
+        "pi",
+        "-p",
+        "--no-session",
+        "--model",
+        model,
+        "--tools",
+        "read,grep,find,ls,bash",
+        prompt,
+      ],
+      ctx.signal,
+    );
+    if (ctx.hasUI) ctx.ui.setStatus("factory", undefined);
+
+    const report = result.stdout.trim();
+    if (!result.ok || !/^## Findings\b/m.test(report)) {
+      return {
+        content: `The reviewer (${model}) failed or answered off-format, no round was used:\n\n${tail(result.output)}`,
+        continue: false,
+      };
+    }
+
+    mkdirSync(join(ctx.cwd, REDTEAM_DIR), { recursive: true });
+    writeFileSync(join(ctx.cwd, file), `${report}\n`);
+    setReview(round, hash);
+
+    const count = countFindings(report);
+    if (count === 0) {
+      return {
+        content: `Review round ${String(round)}/${String(max)} (${model}) found nothing (${file}). The spec is ready for your review: make approve.`,
+        continue: false,
+      };
+    }
+
+    const instructions =
+      round < max
+        ? `For each finding: fix the rule and add its case row, or, if you are sure it is wrong, explain why in ` +
+          `the spec's Risks section. Then stop; the reviewer runs again (${String(max - round)} round(s) left).`
+        : `This was the last review round (hard limit ${String(max)}). Fix what you can now, then write every ` +
+          `finding you did not resolve and every open question to ${dir}/${LEFTOVERS_FILE}: one section per item ` +
+          `with the finding, why it is unresolved and what the owner must decide. Then stop; no further review runs.`;
+    return {
+      content:
+        `Review round ${String(round)}/${String(max)} (${model}) found ${String(count)} issue(s), saved in ${file}. ` +
+        `${instructions}\n\n${report}`,
+      continue: true,
+    };
+  };
+
+  pi.on("session_start", async (_event, ctx) => {
+    if (REVIEWER_CHILD) return;
+    const latest = (type: string) =>
+      ctx.sessionManager
+        .getBranch()
+        .filter((entry) => entry.type === "custom" && entry.customType === type)
+        .map((entry) => (entry.type === "custom" ? (entry.data as SavedState | undefined) : undefined))
+        .at(-1);
+    const role = latest(RESEARCH_ENTRY);
+    researchId = typeof role?.id === "string" ? role.id : undefined;
+    redteamFile = typeof role?.redteam === "string" ? role.redteam : undefined;
+    const review = latest(REVIEW_ENTRY);
+    reviewRounds = typeof review?.rounds === "number" ? review.rounds : 0;
+    lastReviewedHash = typeof review?.hash === "string" ? review.hash : "";
     showRole(ctx);
+
+    if (researchId === undefined && redteamFile === undefined && (await branchSpecName(ctx.cwd)) !== undefined) {
+      await useModel(ctx, config(ctx)?.implementerModel, "implementer");
+    }
   });
 
   pi.registerCommand("research", {
@@ -188,13 +391,16 @@ export default function (pi: ExtensionAPI) {
       const branchName = await branchSpecName(ctx.cwd);
       const id = researchId ?? branchName?.slice(0, 3) ?? nextSpecId(ctx.cwd);
       setRole({ research: id }, ctx);
+      setReview(0, "");
 
+      const max = config(ctx)?.maxReviewRounds ?? 3;
       const where = branchName
         ? `Revise the approved spec in specs/${branchName}/ on this branch; the owner re-approves it afterwards.`
         : `Write the spec to specs/${id}-<slug>/ with a short kebab-case slug you choose.`;
       pi.sendUserMessage(
-        `${roleBody(ctx.cwd, "research")}\n\n---\n\nResearch mode is on. Your spec id is ${id}. ${where}` +
-          `\n\nThe idea:\n\n${idea}`,
+        `${roleBody(ctx.cwd, "research")}\n\n---\n\nResearch mode is on. Your spec id is ${id}. ${where} ` +
+          `Each time you stop, a reviewer on another model attacks the spec, at most ${String(max)} rounds ` +
+          `(a hard limit).\n\nThe idea:\n\n${idea}`,
       );
     },
   });
@@ -223,6 +429,7 @@ export default function (pi: ExtensionAPI) {
       mkdirSync(join(ctx.cwd, REDTEAM_DIR), { recursive: true });
       const file = join(REDTEAM_DIR, `${target.name}-${target.kind}.md`);
       setRole({ redteam: file }, ctx);
+      await useModel(ctx, config(ctx)?.reviewerModel, "reviewer");
 
       const scope =
         target.kind === "spec"
@@ -242,7 +449,7 @@ export default function (pi: ExtensionAPI) {
       for (const [pattern, reason] of BLOCKED_BASH) {
         if (pattern.test(event.input.command)) return { block: true, reason: `Blocked: ${reason}.` };
       }
-      const readOnly = researchId !== undefined || redteamFile !== undefined;
+      const readOnly = REVIEWER_CHILD || researchId !== undefined || redteamFile !== undefined;
       if (readOnly && RESEARCH_WRITES.some((pattern) => pattern.test(unquoted(event.input.command)))) {
         const own = researchId !== undefined ? "spec files" : "your findings file";
         return {
@@ -256,6 +463,9 @@ export default function (pi: ExtensionAPI) {
 
     if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {
       const path = event.input.path;
+      if (REVIEWER_CHILD) {
+        return { block: true, reason: "Blocked: the reviewer writes nothing; reply with the findings instead." };
+      }
       if (redteamFile !== undefined) {
         const target = relative(ctx.cwd, isAbsolute(path) ? path : resolve(ctx.cwd, path));
         if (target !== redteamFile) {
@@ -284,52 +494,51 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_before_settle", async (event, ctx: ExtensionContext) => {
     const pending = await pendingGate(ctx.cwd);
-    if (!pending || gateRetries >= MAX_GATE_RETRIES) return undefined;
+    if (pending) {
+      if (gateRetries >= MAX_GATE_RETRIES) return undefined;
 
-    const labels = {
-      precommit: "make precommit",
-      spec: "the spec format check",
-      verify: "the full verification",
-    };
-    if (ctx.hasUI) ctx.ui.setStatus("factory", `factory: running ${labels[pending.gate.kind]}…`);
-    const checked = await runGate(ctx.cwd, pending.gate, ctx.signal);
-    if (ctx.hasUI) ctx.ui.setStatus("factory", undefined);
+      const labels = { precommit: "make precommit", spec: "the spec format check", verify: "the full verification" };
+      if (ctx.hasUI) ctx.ui.setStatus("factory", `factory: running ${labels[pending.gate.kind]}…`);
+      const checked = await runGate(ctx.cwd, pending.gate, ctx.signal);
+      if (ctx.hasUI) ctx.ui.setStatus("factory", undefined);
 
-    if (checked.ok) {
+      if (!checked.ok) {
+        gateRetries++;
+        const what = {
+          precommit: "make precommit fails on your uncommitted changes",
+          spec: "the spec does not have the required format",
+          verify: "the full gate (guard from main + make check) fails on your branch",
+        }[pending.gate.kind];
+        return {
+          entries: [
+            ...event.entries,
+            message(
+              `You are not done: ${what} (attempt ${String(gateRetries)}/${String(MAX_GATE_RETRIES)}). ` +
+                `Fix the cause, never the gate:\n\n${tail(checked.output)}`,
+            ),
+          ],
+          continue: true,
+        };
+      }
+
       lastGreenState = pending.key;
-      if (pending.gate.kind !== "verify") return undefined;
-      return {
-        entries: [
-          ...event.entries,
-          {
-            type: "custom_message",
-            customType: "factory-gate",
-            content: `Verified: ${pending.gate.branch} passed the full gate. Ready to land: make land BRANCH=${pending.gate.branch}`,
-            display: true,
-          },
-        ],
-      };
+      if (pending.gate.kind === "verify") {
+        return {
+          entries: [
+            ...event.entries,
+            message(
+              `Verified: ${pending.gate.branch} passed the full gate. Ready to land: make land BRANCH=${pending.gate.branch}`,
+            ),
+          ],
+        };
+      }
     }
 
-    gateRetries++;
-    const what = {
-      precommit: "make precommit fails on your uncommitted changes",
-      spec: "the spec does not have the required format",
-      verify: "the full gate (guard from main + make check) fails on your branch",
-    }[pending.gate.kind];
+    const review = await reviewSpec(ctx);
+    if (review === undefined) return undefined;
     return {
-      entries: [
-        ...event.entries,
-        {
-          type: "custom_message",
-          customType: "factory-gate",
-          content:
-            `You are not done: ${what} (attempt ${String(gateRetries)}/${String(MAX_GATE_RETRIES)}). ` +
-            `Fix the cause, never the gate:\n\n${tail(checked.output)}`,
-          display: true,
-        },
-      ],
-      continue: true,
+      entries: [...event.entries, message(review.content)],
+      ...(review.continue ? { continue: true } : {}),
     };
   });
 }

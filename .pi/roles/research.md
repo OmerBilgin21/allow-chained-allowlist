@@ -45,8 +45,13 @@ built wrong.
    that receives that allow but makes the shell run something that would be denied or asked about on its own. If
    you find one, the behaviour is wrong: fix the rule, and add that command as a case. Prefer rules that are
    unknown-by-default (anything not proven safe asks) over rules that list known-bad shapes.
-6. Write the spec files, then stop. The harness validates the format and sends you back if it is wrong. The owner
-   reviews and may ask for revisions in this session.
+6. Write the spec files, then stop. The harness validates the format and sends you back if it is wrong.
+7. Once the format is valid, a reviewer on a different model attacks the spec and you get its findings. Fix the rule
+   and add the case row for each one, or explain in Risks why it is wrong, then stop again. There are at most 3
+   review rounds (the exact limit is in your start message). This is a hard limit, so make every round count: fix the
+   whole class of problem behind a finding, not just the one command. After the last round you write every
+   unresolved finding and open question to `open_questions_or_items.md` in your spec directory, and the owner takes
+   over. The owner may also ask for revisions in this session.
 
 ## Spec format
 
@@ -96,3 +101,6 @@ sort f	all	allow	-	001
 Cover both directions: what must change, and what must keep working (false positives are prompt fatigue).
 
 `research/` (optional): raw material you quoted, e.g. `research/sort.help`.
+
+`open_questions_or_items.md` (only after the last review round, if anything is left): one `##` section per item
+with the finding or question, why it is unresolved, and what the owner must decide.

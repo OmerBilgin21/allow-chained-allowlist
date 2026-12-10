@@ -120,13 +120,15 @@ No comments in code are allowed.
 Everything is local. The flow:
 
 1. **Research** (owner + researcher agent, on `main`): `/research <idea>` in pi starts research mode. The researcher
-   (skill `research`) may only write inside `specs/<id>-<slug>/` and runs read-only bash. When it stops, the harness
-   validates the spec format (`make specs`) and sends it back while invalid. The owner reviews, edits or asks for
-   revisions, then leaves with `/research off`.
-   **Spec review** (owner, optional, manual): in a fresh pi session, ideally on a different model, `/redteam [notes]`
-   starts red-team mode (skill `redteam`) against the drafted spec. The reviewer is read-only except for its findings
-   file `.factory/redteam/<id>-<slug>-spec.md` (gitignored), where every finding is proven with `--decide` and comes
-   with a case row. The owner hands the file to the researcher (`/research address .factory/redteam/…`).
+   (role prompt `.pi/roles/research.md`) may only write inside `specs/<id>-<slug>/` and runs read-only bash. Each
+   time it stops, the harness validates the spec format (`make specs`) and sends it back while invalid; once valid,
+   it runs the reviewer (role prompt `.pi/roles/redteam.md`) as a read-only `pi -p` child on `reviewerModel` and
+   sends any findings back to the researcher. At most `maxReviewRounds` rounds (hard limit); after the last one the
+   researcher writes what is left to `specs/<id>-<slug>/open_questions_or_items.md`. Reports are kept in
+   `.factory/redteam/<id>-<slug>-spec-round<N>.md` (gitignored). A new `/research …` from the owner starts a new
+   set of rounds. The owner reviews, then leaves with `/research off`.
+   `.pi/factory.json` (owner only) sets `implementerModel` (used in sessions on `agent/*` branches),
+   `reviewerModel` (the automatic reviewer and `/redteam`) and `maxReviewRounds`.
 2. **Approve** (owner, on `main`): `make approve` finds the one drafted spec under `specs/` (`NAME=` picks one if
    there are several), validates it, creates `agent/<id>-<slug>`, commits the spec with the owner flag (spec-only
    commits skip the tests, the cases are not implemented yet) and points `refs/factory/specs/agent/<id>-<slug>` at
@@ -134,8 +136,8 @@ Everything is local. The flow:
 3. **Implement** (implementer agent, skill `factory-ship`, on that branch): commits pass the pre-commit hook; when it
    stops on a clean branch, the harness runs `scripts/verify` (taken from `main`): the guard and `make check` in a
    temporary worktree, and sends it back while that fails. A finished session means a verified branch.
-   **Implementation review** (owner, optional, manual): on the branch, in a fresh pi session, `/redteam` attacks the
-   spec and the implementation (`.factory/redteam/<id>-<slug>-implementation.md`). Findings marked `implementation`
+   **Implementation review** (owner, optional, manual): on the branch, in a fresh pi session, `/redteam` switches
+   to the reviewer model and attacks the spec and the implementation (`.factory/redteam/<id>-<slug>-implementation.md`). Findings marked `implementation`
    go to the implementer; findings marked `spec` go to `/research …` on the branch (it revises the branch's spec),
    followed by `make approve` there and the implementer again.
 4. **Land** (owner, on `main`): `make land BRANCH=...` runs no checks. It fast-forwards `main` (a branch verified
@@ -148,8 +150,9 @@ so changing them on a branch never changes what judges it.
   runs the guard plus `make hook-checks` (fmt-check, vet, lint, spec format, tests); `reference-transaction` rejects
   any update of `main` or `refs/factory/*` unless the owner sets `FACTORY_OWNER=1`.
 - **Specs** live in `specs/<id>-<slug>/` with exactly `spec.md` (sections Intent, Background, Research, Behaviour,
-  Risks, Open questions), `config.json`, `cases.tsv` and optional `research/`; `tools/guard` `spec` enforces the
-  format, `.pi/skills/research/SKILL.md` documents it. Specs only reach `main` together with their implementation.
+  Risks, Open questions), `config.json`, `cases.tsv`, optional `research/` and optional
+  `open_questions_or_items.md`; `tools/guard` `spec` enforces the
+  format, `.pi/roles/research.md` documents it. Specs only reach `main` together with their implementation.
   On a branch with an approval ref, the guard accepts `specs/` content only if it is identical to the approved ref.
 - **Implementing a spec** means changing the code until its cases pass (`go test -run TestCases .`) and
   `make check` passes. Never edit the spec; if it looks wrong, stop and say why.
@@ -159,10 +162,11 @@ so changing them on a branch never changes what judges it.
 - **Tests only grow**: no existing `_test.go` line may change or disappear, no new `t.Skip`. Fuzz corpus entries in
   `testdata/fuzz/` may only be added.
 - **Never commit** `.claude/` directories, or `.pi/` directories below the root. The root `.pi/` is the pi factory
-  harness (`.pi/extensions/factory.ts`, skills `factory-ship`, `research` and `redteam`), loaded automatically by pi in this
-  repo. It blocks hook bypasses (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`, `OVERRIDE`), `make
-  spec/approve/land`, `git config`, `git push`, `gh` and edits to the harness files. It sends the agent back to work
-  while uncommitted changes fail `make precommit` or the committed branch fails verification.
+  harness (`.pi/extensions/factory.ts`, skill `factory-ship`, role prompts `.pi/roles/` that only `/research` and
+  `/redteam` load, so their modes are always on), loaded automatically by pi in this repo. It blocks hook bypasses
+  (`--no-verify`, `hooksPath`, `.git/`, `FACTORY_OWNER`, `OVERRIDE`), `make approve/land`, `git config`, `git push`,
+  `gh` and edits to the harness files. On `agent/*` branches it sends the agent back to work while uncommitted
+  changes fail `make precommit` or the committed branch fails verification; red-team sessions are never gated.
 - `lint/rules.go` (ruleguard, run by `make lint`) enforces: only `main.go` exits, only `main.go`/`check.go` write
   stdout, only `match.go` produces allow verdicts, no `panic`.
 - Owner overrides: `FACTORY_OWNER=1 git commit ...` (protected paths and test edits on a commit, commits on `main`)

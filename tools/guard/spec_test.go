@@ -49,6 +49,14 @@ func validSpecFiles() map[string]string {
 	}
 }
 
+func TestSpecMayHoldLeftoverItems(t *testing.T) {
+	files := validSpecFiles()
+	files["open_questions_or_items.md"] = "# Open questions and items\n"
+	if found := specMessages(t, writeSpec(t, "001-sort-output", files)); len(found) != 0 {
+		t.Fatalf("spec with open_questions_or_items.md flagged: %q", found)
+	}
+}
+
 func specMessages(t *testing.T, dir string) []string {
 	t.Helper()
 
@@ -83,7 +91,8 @@ func TestSpecDirectoryName(t *testing.T) {
 func TestSpecMissingAndUnexpectedFiles(t *testing.T) {
 	found := specMessages(t, writeSpec(t, "001-sort-output", map[string]string{"notes.txt": "x"}))
 	want := []string{
-		"001-sort-output/notes.txt: unexpected file, a spec holds only spec.md, config.json, cases.tsv and research/",
+		"001-sort-output/notes.txt: unexpected file, a spec holds only spec.md, config.json, cases.tsv, research/ " +
+			"and open_questions_or_items.md",
 		"001-sort-output/spec.md: missing, every spec has spec.md, config.json and cases.tsv",
 		"001-sort-output/config.json: missing, every spec has spec.md, config.json and cases.tsv",
 		"001-sort-output/cases.tsv: missing, every spec has spec.md, config.json and cases.tsv",

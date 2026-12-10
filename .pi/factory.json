@@ -1,0 +1,5 @@
+{
+  "implementerModel": "qwen4-35b-a3b-ud-iq4_xs",
+  "reviewerModel": "claude-sonnet-5",
+  "maxReviewRounds": 3
+}

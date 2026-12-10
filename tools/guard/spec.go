@@ -15,7 +15,12 @@ var specNameMessage = "spec directories are named <3-digit id>-<kebab-case-slug>
 
 var specSections = []string{"Intent", "Background", "Research", "Behaviour", "Risks", "Open questions"}
 
-var specFiles = map[string]bool{"spec.md": true, "config.json": true, "cases.tsv": true, "research": true}
+var specFiles = map[string]bool{
+	"spec.md": true, "config.json": true, "cases.tsv": true, "research": true, "open_questions_or_items.md": true,
+}
+
+var unexpectedSpecFileMessage = "unexpected file, a spec holds only spec.md, config.json, cases.tsv, research/ " +
+	"and open_questions_or_items.md"
 
 var (
 	caseModes    = map[string]bool{"default": true, "plan": true, "edit": true, "all": true}
@@ -44,7 +49,7 @@ func CheckSpec(dir string) ([]Violation, error) {
 	for _, entry := range entries {
 		present[entry.Name()] = true
 		if !specFiles[entry.Name()] {
-			add(entry.Name(), "unexpected file, a spec holds only spec.md, config.json, cases.tsv and research/")
+			add(entry.Name(), unexpectedSpecFileMessage)
 		}
 	}
 
