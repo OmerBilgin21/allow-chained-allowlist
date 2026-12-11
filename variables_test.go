@@ -167,3 +167,45 @@ func TestVariablesLoopValueReasonUsesTheCall(t *testing.T) {
 		t.Errorf("reason %q does not show the call that uses the loop variable", reason)
 	}
 }
+
+func TestVariablesLetWriterDeniesOnUse(t *testing.T) {
+	for _, mode := range allModes {
+		verdict, reason := variablesDecide(t, `let U=-o; sort "$U" x`, mode)
+		if verdict != VerdictDeny || !strings.Contains(reason, "assign it as") {
+			t.Errorf("%s: verdict = %q (%s), want deny with an assign-it-as reason", mode, verdict, reason)
+		}
+		if !strings.Contains(reason, "let U=-o") {
+			t.Errorf("reason %q does not show the let clause", reason)
+		}
+	}
+}
+
+func TestVariablesArrayWriterFormsDenyOnUse(t *testing.T) {
+	for _, command := range []string{`mapfile -t U; sort "$U" x`, `getopts ab U; sort "$U" x`} {
+		for _, mode := range allModes {
+			verdict, reason := variablesDecide(t, command, mode)
+			if verdict != VerdictDeny || !strings.Contains(reason, "assign it as") {
+				t.Errorf("%s %q: verdict = %q (%s), want deny with an assign-it-as reason",
+					mode, command, verdict, reason)
+			}
+		}
+	}
+}
+
+func TestVariablesInnerWriteUsedOutsideDenies(t *testing.T) {
+	for _, mode := range allModes {
+		verdict, reason := variablesDecide(t, `bash -c 'T=x'; cat "$T"`, mode)
+		if verdict != VerdictDeny || !strings.Contains(reason, "different name") {
+			t.Errorf("%s: verdict = %q (%s), want deny with a different-name reason", mode, verdict, reason)
+		}
+	}
+}
+
+func TestVariablesOuterUseOfUnrelatedNameStaysOpaque(t *testing.T) {
+	for _, mode := range allModes {
+		verdict, reason := variablesDecide(t, `bash -c 'T=x'; cat "$Z"`, mode)
+		if verdict != VerdictAllow {
+			t.Errorf("%s: verdict = %q (%s), want allow for an unrelated outer use", mode, verdict, reason)
+		}
+	}
+}

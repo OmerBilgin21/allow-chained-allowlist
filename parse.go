@@ -605,6 +605,8 @@ func (a *analyser) walkDeclClause(node *syntax.DeclClause) {
 }
 
 func (a *analyser) walkLetClause(node *syntax.LetClause) {
+	display := printNode(node)
+
 	for _, expr := range node.Exprs {
 		a.walkArithmCalls(expr)
 
@@ -619,7 +621,7 @@ func (a *analyser) walkLetClause(node *syntax.LetClause) {
 		}
 
 		if name, ok := plainWordName(word); ok {
-			a.recordWriter(name, printNode(expr))
+			a.recordWriter(name, display)
 		}
 	}
 }
